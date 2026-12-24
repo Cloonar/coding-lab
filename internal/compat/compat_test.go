@@ -814,7 +814,8 @@ func TestCompat_HookPayload_maps(t *testing.T) {
 // file arms exactly the two dialog-capture hooks — PreToolUse and PostToolUse
 // — and NO Notification hook (its idle_prompt fired 60 s after every turn end,
 // background agents running or not, and outlived /clear; the registry status
-// of §2 replaced it). Top-level keys are hooks (+ env with a dialog timeout).
+// of §2 replaced it). Top-level keys are hooks and env: since the 2.1.357 pin
+// every run's env block switches Code Mode off, and a dialog timeout joins it.
 func TestCompat_HookSettings_noNotification(t *testing.T) {
 	p, err := claudecode.New(claudecode.Options{
 		ClaudeBin: "claude-not-invoked", ConfigPath: filepath.Join(t.TempDir(), ".claude.json"),
@@ -838,20 +839,35 @@ func TestCompat_HookSettings_noNotification(t *testing.T) {
 	}
 	for name, tc := range map[string]struct {
 		opts provider.SetupOpts
-		top  []string
+		env  []string
 	}{
-		"AFK (no timeout)":    {provider.SetupOpts{}, []string{"hooks"}},
-		"manual (60m window)": {provider.SetupOpts{DialogTimeout: time.Hour}, []string{"env", "hooks"}},
+		"AFK (no timeout)":    {provider.SetupOpts{}, []string{"CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"}},
+		"manual (60m window)": {provider.SetupOpts{DialogTimeout: time.Hour}, []string{"CLAUDE_AFK_TIMEOUT_MS", "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"}},
 	} {
 		settings, _, _ := p.Setup("run_1", t.TempDir(), tc.opts)
-		if got := keysOf(settings); !reflect.DeepEqual(got, tc.top) {
-			t.Errorf("%s: settings keys = %v; want %v", name, got, tc.top)
+		if got, want := keysOf(settings), []string{"env", "hooks"}; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: settings keys = %v; want %v", name, got, want)
 		}
 		var s struct {
-			Hooks json.RawMessage `json:"hooks"`
+			Hooks json.RawMessage   `json:"hooks"`
+			Env   map[string]string `json:"env"`
 		}
 		if err := json.Unmarshal(settings, &s); err != nil {
 			t.Fatal(err)
+		}
+		envKeys := make([]string, 0, len(s.Env))
+		for k := range s.Env {
+			envKeys = append(envKeys, k)
+		}
+		sort.Strings(envKeys)
+		if !reflect.DeepEqual(envKeys, tc.env) {
+			t.Errorf("%s: env keys = %v; want %v", name, envKeys, tc.env)
+		}
+		// Code Mode off on EVERY run (compat §9, live 2.1.357): without it a
+		// session can start in a REPL-tool shape no coupling here was verified
+		// against.
+		if got := s.Env["CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"]; got != "0" {
+			t.Errorf(`%s: env CLAUDE_CODE_EXPERIMENTAL_CODE_MODE = %q; want "0"`, name, got)
 		}
 		if got := keysOf(s.Hooks); !reflect.DeepEqual(got, []string{"PostToolUse", "PreToolUse"}) {
 			t.Errorf("%s: hooks keys = %v; want exactly {PreToolUse, PostToolUse} — no Notification", name, got)
@@ -870,7 +886,9 @@ func TestCompat_HookSettings_noNotification(t *testing.T) {
 // and ONE NAMED KEY PER OP (the picker drops a burst of keys sent in one
 // send-keys call: live 2026-07-09, a four-Down burst moved the cursor zero
 // rows, so batched walks never reached the Submit row) — and the
-// multi-question/plan/review snapshots pin the remaining shapes.
+// multi-question/plan/review snapshots pin the remaining shapes. Since the
+// 2.1.357 pin a single multi-select question has no review screen: its recipe
+// ends on the Submit-row Enter (live 2026-12-24).
 func TestCompat_DialogKeystrokes(t *testing.T) {
 	single := provider.Dialog{Answerable: true, Options: []provider.DialogOption{
 		{Label: "a"}, {Label: "b"}, {Label: "Other", IsOther: true},
@@ -901,16 +919,17 @@ func TestCompat_DialogKeystrokes(t *testing.T) {
 	// bare Enter (Enter toggles); every Down its own op (a batched walk is
 	// dropped and the recipe then commits nothing — the 2026-07-09 root cause).
 	// From the top: toggle a (Space), Down, Down to c, toggle, Down×(4−2) onto
-	// Submit, Enter. A single multiSelect question then ends on the review
-	// screen ([Enter] — cursor defaults to "Submit answers").
+	// Submit, Enter. That Enter resolves the dialog: 2.1.357 shows no review
+	// screen behind a single multiSelect question (2.1.322 and earlier did, and
+	// the recipe ended on a second Enter — which on 2.1.357 would land in the
+	// composer).
 	multi := provider.Dialog{Answerable: true, Multi: true, Options: []provider.DialogOption{
 		{Label: "a"}, {Label: "b"}, {Label: "c"}, {Label: "Other", IsOther: true},
 	}}
 	got, _ = claudecode.DialogKeystrokes(multi, provider.DialogAnswer{Selected: []int{0, 2}})
 	want = []claudecode.KeyOp{{Named: []string{"Space"}},
 		{Named: []string{"Down"}}, {Named: []string{"Down"}}, {Named: []string{"Space"}},
-		{Named: []string{"Down"}}, {Named: []string{"Down"}}, {Named: []string{"Enter"}}, // onto Submit, commit
-		{Named: []string{"Enter"}}} // review: Submit answers (cursor already there)
+		{Named: []string{"Down"}}, {Named: []string{"Down"}}, {Named: []string{"Enter"}}} // onto Submit, commit
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("multi-select recipe = %v; want %v", got, want)
 	}
@@ -919,14 +938,13 @@ func TestCompat_DialogKeystrokes(t *testing.T) {
 	// something" row FILLS it and CHECKS it — no Space (Space would type a
 	// literal leading space into the field). The row is the appended LAST
 	// option, so the walk stays downward: toggle b, Down to the Other row,
-	// paste, Down onto Submit, Enter, review Enter. Recorded ground truth:
+	// paste, Down onto Submit, Enter. Recorded ground truth:
 	// "Onions, no anchovies" — toggled labels plus the text as the last
 	// segment.
 	got, _ = claudecode.DialogKeystrokes(multi, provider.DialogAnswer{Selected: []int{1}, OtherText: "no anchovies"})
 	want = []claudecode.KeyOp{{Named: []string{"Down"}}, {Named: []string{"Space"}},
 		{Named: []string{"Down"}}, {Named: []string{"Down"}}, {Text: "no anchovies"},
-		{Named: []string{"Down"}}, {Named: []string{"Enter"}},
-		{Named: []string{"Enter"}}}
+		{Named: []string{"Down"}}, {Named: []string{"Enter"}}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("multi-select+other recipe = %v; want %v", got, want)
 	}
@@ -934,8 +952,7 @@ func TestCompat_DialogKeystrokes(t *testing.T) {
 	// Free text ALONE is a valid multi-select answer (nothing toggled).
 	got, _ = claudecode.DialogKeystrokes(multi, provider.DialogAnswer{OtherText: "surprise me"})
 	want = []claudecode.KeyOp{{Named: []string{"Down"}}, {Named: []string{"Down"}}, {Named: []string{"Down"}},
-		{Text: "surprise me"}, {Named: []string{"Down"}}, {Named: []string{"Enter"}},
-		{Named: []string{"Enter"}}}
+		{Text: "surprise me"}, {Named: []string{"Down"}}, {Named: []string{"Enter"}}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("multi-select other-only recipe = %v; want %v", got, want)
 	}
@@ -1012,23 +1029,14 @@ func TestCompat_DialogKeystrokes_plan(t *testing.T) {
 }
 
 // "Chat about this" (compat.md §7 "Chat about this", issue #58): the recipe
-// selects the picker's OWN trailing "Chat about this" row — a downward walk
-// onto it, one Down per op, then Enter — and that is all of it: no Escape, no
-// text, no review step. The walk length is the row's navigation index per the
-// §7 row models: len(modeled rows) on a single-select picker, one more on a
-// multi-select picker (past the Submit row). On a multi-question form the
-// operator's answers to the EARLIER questions are played first, exactly as
-// given, so the row is chosen on the question the operator chose it on. A
-// plan review has no such row and is refused.
+// is ONE Escape on every question shape — it declines the whole dialog (live
+// 2026-12-24 on 2.1.357). The picker's own trailing "Chat about this" row,
+// which the recipe walked onto until this pin, was removed in 2.1.339. On a
+// multi-question form the operator's answers to the EARLIER questions are
+// validated but not played. A plan review is refused: there an Escape would
+// reject the plan.
 func TestCompat_ChatAboutThisKeystrokes(t *testing.T) {
 	other := provider.DialogOption{Label: "Other", IsOther: true}
-	keys := func(names ...string) []claudecode.KeyOp {
-		out := make([]claudecode.KeyOp, 0, len(names))
-		for _, n := range names {
-			out = append(out, claudecode.KeyOp{Named: []string{n}})
-		}
-		return out
-	}
 	form := provider.Dialog{Kind: provider.DialogKindQuestion, Prompt: "2 questions", Answerable: true,
 		Questions: []provider.Question{
 			{Header: "Color", Text: "Which color do you prefer?", Options: []provider.DialogOption{{Label: "Red"}, {Label: "Blue"}, other}},
@@ -1037,45 +1045,43 @@ func TestCompat_ChatAboutThisKeystrokes(t *testing.T) {
 	shapes := map[string]struct {
 		dialog provider.Dialog
 		answer provider.DialogAnswer
-		want   []claudecode.KeyOp
 	}{
-		// Dog, Cat, Type something. | Chat about this → row 3.
 		"single-select": {
 			provider.Dialog{Kind: provider.DialogKindQuestion, Prompt: "Favorite pet?", Answerable: true,
 				Options: []provider.DialogOption{{Label: "Dog"}, {Label: "Cat"}, other}},
 			provider.DialogAnswer{Chat: true},
-			keys("Down", "Down", "Down", "Enter"),
 		},
-		// Olives, Onions, Type something, Submit | Chat about this → row 4.
 		"multi-select": {
 			provider.Dialog{Kind: provider.DialogKindQuestion, Prompt: "Which toppings?", Answerable: true, Multi: true,
 				Options: []provider.DialogOption{{Label: "Olives"}, {Label: "Onions"}, other}},
 			provider.DialogAnswer{Chat: true},
-			keys("Down", "Down", "Down", "Down", "Enter"),
 		},
-		// The form opens on Color: chat about it straight away → row 3.
 		"form, chat on the first question": {
 			form,
 			provider.DialogAnswer{Answers: []provider.QuestionAnswer{{Chat: true}}},
-			keys("Down", "Down", "Down", "Enter"),
 		},
-		// "Second option on the first question, chat about the second":
-		// [Down][Enter] picks Blue and auto-advances to Fruits (Apple, Cherry,
-		// Type something, Submit | Chat about this → row 4).
+		// "Second option on the first question, chat about the second": the
+		// Blue pick is validated and dropped — the Escape declines the form
+		// from whichever question is showing.
 		"form, second option then chat on the second question": {
 			form,
 			provider.DialogAnswer{Answers: []provider.QuestionAnswer{{Index: 1}, {Chat: true}}},
-			keys("Down", "Enter", "Down", "Down", "Down", "Down", "Enter"),
 		},
 	}
+	want := []claudecode.KeyOp{{Named: []string{"Escape"}}}
 	for name, c := range shapes {
 		got, err := claudecode.DialogKeystrokes(c.dialog, c.answer)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if !reflect.DeepEqual(got, c.want) {
-			t.Errorf("%s: chat-about-this sequence = %v; want %v", name, got, c.want)
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: chat-about-this sequence = %v; want %v", name, got, want)
 		}
+	}
+
+	// The earlier answers are not played, but a bad one still fails at the door.
+	if _, err := claudecode.DialogKeystrokes(form, provider.DialogAnswer{Answers: []provider.QuestionAnswer{{Index: 9}, {Chat: true}}}); err == nil {
+		t.Error("a form chat behind an out-of-range earlier answer was accepted; want it refused")
 	}
 
 	plan := provider.Dialog{Kind: provider.DialogKindPlan, Answerable: true, Prompt: "# Plan",
@@ -1372,9 +1378,10 @@ func TestCompat_AsyncTaskFixtures(t *testing.T) {
 	}
 }
 
-// Builtin slash-command table pin (compat.md §10, bundle-extracted 2.1.198):
-// /clear's exact row (description verbatim, the role=clear tag, its arg
-// hint), pinned-order builtins-first, and the exact chat-safe set — the
+// Builtin slash-command table pin (compat.md §10, bundle-extracted 2.1.198,
+// re-read from the live "/" menu on 2.1.357): /clear's exact row (description
+// verbatim, the role=clear tag, its arg hint), the rows the 2.1.357 pin
+// reworded, pinned-order builtins-first, and the exact chat-safe set — the
 // curation is a per-row verdict, so any drift (a new safe command, a flipped
 // verdict) must be a conscious edit here and in §10.
 func TestCompat_BuiltinCommands_pinned(t *testing.T) {
@@ -1383,8 +1390,8 @@ func TestCompat_BuiltinCommands_pinned(t *testing.T) {
 		t.Fatalf("builtins[0] = %+v; want /clear first (pinned order)", cmds)
 	}
 	clear := cmds[0]
-	if clear.Description != "Start a new session with empty context; previous session stays on disk (resumable with /resume)" {
-		t.Errorf("clear description = %q; want the 2.1.198 bundle text verbatim", clear.Description)
+	if clear.Description != "Start a new session with empty context; loops carry over, and the old one stays in /resume" {
+		t.Errorf("clear description = %q; want the 2.1.357 menu text verbatim", clear.Description)
 	}
 	if clear.ArgHint != "[name]" || clear.Role != provider.CommandRoleClear || !clear.ChatSafe || clear.Source != "builtin" {
 		t.Errorf("clear row = %+v; want [name]/role=clear/chat-safe/builtin", clear)
@@ -1392,8 +1399,9 @@ func TestCompat_BuiltinCommands_pinned(t *testing.T) {
 
 	// `review` left the chat-safe set with 2.1.265: it is no longer a builtin
 	// (became a `/code-review` alias, itself a bundled skill — compat §10).
+	// `release-notes` is `changelog` since the 2.1.357 pin (same description).
 	wantSafe := []string{"clear", "compact", "context", "usage", "status", "export",
-		"release-notes", "init", "security-review"}
+		"changelog", "init", "security-review"}
 	var gotSafe []string
 	for _, c := range cmds {
 		if c.Source != "builtin" {
@@ -1426,6 +1434,42 @@ func TestCompat_BuiltinCommands_pinned(t *testing.T) {
 		"terminal-setup", "usage-credits", "plan"} {
 		if !unsafe[name] {
 			t.Errorf("expected curated-out builtin %q missing from the table", name)
+		}
+	}
+
+	// The rows the 2.1.357 pin reworded, verbatim from the live "/" menu
+	// (2026-12-24): description, then the hint shown after the command name.
+	type row struct{ desc, hint string }
+	reworded := map[string]row{
+		"context":        {"Show what fills the context", "[all]"},
+		"status":         {"Show version, account, model, MCP servers, and setup warnings", ""},
+		"export":         {"Export this session to a file or clipboard", "[filename]"},
+		"changelog":      {"View release notes", ""},
+		"add-dir":        {"Add a working directory", "<path>"},
+		"mcp":            {"Manage MCP servers", "[reconnect|enable|disable (<server>|all)]"},
+		"plan":           {"Turn on plan mode or view the plan", "[open|<description>]"},
+		"resume":         {"Resume a previous session", "[session ID or search term]"},
+		"rewind":         {"Restore earlier code, conversation, or both", ""},
+		"statusline":     {"Set up the status line", ""},
+		"terminal-setup": {"Set up Shift+Enter for newlines", ""},
+	}
+	seen := map[string]bool{}
+	for _, c := range cmds {
+		if c.Name == "release-notes" {
+			t.Errorf("the table still carries /release-notes; 2.1.357 renamed it /changelog")
+		}
+		want, ok := reworded[c.Name]
+		if !ok {
+			continue
+		}
+		seen[c.Name] = true
+		if c.Description != want.desc || c.ArgHint != want.hint {
+			t.Errorf("%s row = %q / %q; want the 2.1.357 menu text %q / %q", c.Name, c.Description, c.ArgHint, want.desc, want.hint)
+		}
+	}
+	for name := range reworded {
+		if !seen[name] {
+			t.Errorf("reworded builtin %q missing from the table", name)
 		}
 	}
 }
@@ -1503,9 +1547,12 @@ func TestCompat_Live_authLogout(t *testing.T) {
 // which is exactly why the injector stopped using it; this probe pins only
 // the set form both versions agree on.
 //
-// The probe is `claude config set theme dark` — a config write whose landing
-// spot (.claude.json) reveals which directory the CLI resolved, with no
-// login, TTY, or network needed. Observable state, not exit code or output.
+// The probe is `claude auth status --json`: logged in or not, the CLI creates
+// its .claude.json on the way, and where that file lands reveals which
+// directory it resolved — no login, TTY, or network needed. Observable state,
+// not exit code (1 when logged out) or output. Through 2.1.322 the probe was
+// `claude config set theme dark`; 2.1.357 has no `config` subcommand (it
+// answers "config isn't a Claude Code command" and writes nothing).
 func TestCompat_Live_configDirResolution(t *testing.T) {
 	if os.Getenv("LAB_COMPAT_LIVE") != "1" {
 		t.Skip("set LAB_COMPAT_LIVE=1 to probe the installed claude binary")
@@ -1519,10 +1566,10 @@ func TestCompat_Live_configDirResolution(t *testing.T) {
 		t.Helper()
 		t.Setenv("HOME", home)
 		t.Setenv("CLAUDE_CONFIG_DIR", configDir)
-		cmd := exec.Command(bin, "config", "set", "theme", "dark")
+		cmd := exec.Command(bin, "auth", "status", "--json")
 		cmd.Dir = t.TempDir()
 		out, runErr := cmd.CombinedOutput()
-		t.Logf("live `claude config set theme dark` exit=%v output=%q", runErr, strings.TrimSpace(string(out)))
+		t.Logf("live `claude auth status --json` exit=%v output=%q", runErr, strings.TrimSpace(string(out)))
 	}
 
 	t.Run("set: CLAUDE_CONFIG_DIR outranks HOME", func(t *testing.T) {

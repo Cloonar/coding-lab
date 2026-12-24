@@ -1,9 +1,27 @@
 # Claude Code compatibility pins
 
-Pinned version: **Claude Code 2.1.322** — bundle extraction + CLI probes +
-the **live tmux recipe suite** + the §11 run-A/B and §2/§5 `/clear` probes,
-driven against the OUTGOING 2.1.284 binary first and then the incoming
-2.1.322, 2026-11-10 (see the 2.1.322 re-verification note below). This bump
+Pinned version: **Claude Code 2.1.357** — the **live tmux recipe suite**
+driven once against the incoming 2.1.357 and once against the OUTGOING
+2.1.322, plus CLI probes, a read of the live "/" menu, the §11 run-A/B and a
+§2/§5 `/clear` probe on 2.1.357, 2026-12-24 (see the 2.1.357 re-verification
+note below). This bump took `latest` (2.1.357) over `stable` (2.1.352) **for
+two models**: 2.1.354 added Claude Opus 5.6 and Claude Sonnet 5.6 as the
+default `opus` and `sonnet`, and no stable build carries them yet. Both
+options are alias-keyed in lab, so they follow with no lab change. The bump
+**moved five pinned surfaces**, all fixed in
+`internal/provider/claudecode`: sessions start in upstream Code Mode unless
+told not to (§9), a request-echo record could overwrite a dialog's recorded
+resolution (§5), a single multi-select question lost its review screen (§7),
+the picker's "Chat about this" row is gone and the action became one `Escape`
+(§7), and twelve builtin command rows were reworded or renamed (§10). On
+2.1.357 the suite passes whole with zero skips; on 2.1.322 it fails exactly
+one subtest, the flat multi-select one, whose recipe now matches the new
+picker.
+
+The 2.1.322 pin before it was driven against the OUTGOING 2.1.284 binary
+first and then the incoming 2.1.322, 2026-11-10 (bundle extraction + CLI
+probes + the live suite + the §11 run-A/B and §2/§5 `/clear` probes; see the
+2.1.322 re-verification note below). That bump
 took `latest` (2.1.322) over `stable` (2.1.311) **for a model**: 2.1.321 added
 Claude Fable 5.2 as the default `fable` model, and no stable build carries it
 yet. Lab's `fable` option is alias-keyed, so it resolves to Fable 5.2 with no
@@ -13,8 +31,8 @@ verdicts on both binaries. The pinned-surface drifts were a §10 description
 (`upgrade`, fixed in `commands.go`) and a harness-only composer marker (the
 2.1.322 auto-mode footer drops "? for shortcuts", fixed in the live rig). The
 first live run of the #58 "Chat about this" test failed its two flat-picker
-subtests on BOTH binaries, so that gap predates this pin (see the 2.1.322
-note).
+subtests on BOTH binaries, so that gap predates that pin (see the 2.1.322
+note; the 2.1.357 bump traced it to the rig, not the recipe).
 
 The 2.1.284 pin before it was driven green against the OUTGOING 2.1.280
 binary first and then the incoming 2.1.284, 2026-09-29 (see the 2.1.284
@@ -619,6 +637,151 @@ was not run; the injection smoke is CI's PR leg, as the procedure states.)
   (`waiting("permission prompt")`) and background-`Agent` registry legs. Their
   provenance below is unchanged.
 
+**2.1.357 re-verification (2026-12-24; the live tmux recipe suite driven once
+per binary, CLI probes on both, the live "/" menu read on 2.1.357, and the
+§11 run-A/B recipe plus a §2/§5 `/clear` probe on 2.1.357 only).** Motivation:
+**two models**. 2.1.354 added Claude Opus 5.6 (`claude-opus-5-6`) and Claude
+Sonnet 5.6 (`claude-sonnet-5-6`), both 1M context, as the default `opus` and
+`sonnet`. 2.1.357 is upstream `latest`; `stable` was 2.1.352 that day, which
+predates both, so `latest` was the only build that delivers them. 2.1.355
+through 2.1.357 are "Bug fixes and reliability improvements" only. The window
+(30 releases) again carries permission-check fixes of the class earlier bumps
+were taken for; 2.1.323 alone fixed an `rm` judged from the wrong folder, a
+Bash check that missed part of a command, the sandbox switching off
+mid-session, and Write/Edit reaching a path under a `Read` deny rule.
+
+Checked against the sha256-verified 2.1.357 artifacts. The `linux-x64-musl`
+artifact's digest was **re-derived** from the downloaded bytes:
+`79b347f084dbcaa01eafc888531492a12e80177175ac2c6d47500f0d8fba0479`, matching
+Anthropic's per-version `manifest.json` (build 2026-12-23, commit
+`86501ec8`). The outgoing 2.1.322 musl artifact (`9bed6cfc…`) was re-fetched
+and re-derived the same way for the A/B. Both ran inside a lab instance (a
+Debian trixie dev image) with `PT_INTERP` rewritten to
+`/opt/lab/lib/ld-musl-x86_64.so.1` by `patchelf` 0.19.3 from PyPI, and tmux
+from Debian's `tmux_3.5a-3` package (with `libutempter0`), both sha256-verified
+against the archive index and unpacked without root. The suite ran per the
+"inside a lab instance" recipe in § Live re-verification. (The local
+`build.sh`/`smoke-test.sh` leg was tried and could not run: the instance's
+nested podman is refused the `docker.io/library/golang` base image,
+"authentication required". The injection smoke is CI's PR leg, as the
+procedure states.)
+
+- **Live suite: 2.1.357 passes whole, zero skips; 2.1.322 fails exactly one
+  subtest.** On both binaries `askUserQuestionRecipe`, `exitPlanModeApproval`,
+  both `exitPlanModeRows` rows, all four `chatAboutThis` shapes,
+  `flatPickers/single-select-free-text`, `authStatusParses`, `authLogout`,
+  `configDirResolution` (both layouts) and `LiveTranscripts_resolutionShapes`
+  pass. `flatPickers/multi-select-toggle-and-free-text` passes on 2.1.357 and
+  **fails on 2.1.322**, stopped on that picker's "Review your answers" screen
+  with "→ Onions, no anchovies" shown and nothing recorded — the pin that
+  moved (§7). The suite was run with the fixes of this bump applied; the
+  tests it added or rewrote are described in § Live re-verification. live
+  (both).
+- **§9 DRIFT FOUND AND FIXED — sessions start in Code Mode.** A 2.1.357
+  session spawned in the probing config dir **without** lab's settings file
+  ran in Code Mode unasked: asked to run one shell command, it called a
+  `REPL` tool (`await $`echo hello-probe`.text()`), and its transcript carried
+  `repl-mode` lines (`replMode:true`) and an assistant line flagged
+  `isVirtual:true` holding the underlying `Bash` `tool_use`. Every session
+  spawned **with** `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE="0"` in the settings
+  `env` block — the whole suite and the §11 runs — showed none of those.
+  `Setup` now writes the variable on every run (§9). The changelog describes
+  Code Mode as an opt-in (2.1.323), and the probing account had not opted in.
+  live (2.1.357).
+- **§5 BUG FOUND AND FIXED — a request echo overwrote a dialog's
+  resolution.** `api-request-blob` records echo `tool_result` blocks without
+  `toolUseResult`; on 2.1.357 one can follow the real user event (captured in
+  the `exitPlanModeRows` reject run), and the first pass of `foldTranscript`
+  let it win, so plan approvals and rejections rendered Dismissed. In the
+  2.1.322 runs the echo always came first (five of five transcripts that had
+  one). First pass restricted to `user` events (§5). live (both) + unit.
+- **§7 DRIFT FOUND AND FIXED — no review screen behind a single multi-select
+  question.** See §7; `DialogKeystrokes` drops the trailing review `Enter`
+  for that shape. Forms keep the review step
+  (`askUserQuestionRecipe` passes on both). live (both).
+- **§7 DRIFT, DECIDED — "Chat about this" is one `Escape`.** The picker's own
+  row was removed in 2.1.339 (0 occurrences of the string in the 2.1.357
+  binary, 3 lines in 2.1.322). By maintainer decision the action is now a
+  single `Escape`, which declines the whole dialog on both binaries
+  (`toolDenialKind:"user-rejected"`; claude stops and waits). This reverses
+  PR #60; the hazard it reintroduces (Escape is also the interrupt key) is
+  recorded in §7. live (both).
+- **§7 the 2026-11-10 flat-picker failure was the rig.** The old row test
+  waited only for the question text, which the prompt itself quotes; see
+  § Live re-verification. harness.
+- **§10: twelve pinned rows moved (eleven texts, one rename), read from the
+  live "/" menu.** See the 2.1.357 subsection in §10, which also records the
+  new method (the binary is compiled ahead of time since 2.1.339 and the old
+  extraction finds nothing) and three menu-vs-table differences left
+  unchanged. menu (2.1.357), spot-checked against the 2.1.322 menu.
+- **§10 OBSERVATION, NOT CHANGED — four chat-safe rows open a panel.**
+  `/usage`, `/status`, `/export` and `/release-notes` (`/changelog` on
+  2.1.357) each replace the composer with a panel that stays until `Escape`,
+  on 2.1.322 and on 2.1.357 alike (2.1.322 footers: "Esc to cancel", and for
+  the release list "Enter to confirm · Esc to cancel"; 2.1.357 `/status`:
+  "←/→ to switch · esc to close"). Under §10's own curation rule that is
+  `ChatSafe=false`, so those four flags are **stale** — and were on the
+  outgoing pin, so this is not drift from this bump. Sent from lab's
+  composer, each strands the TUI in a panel lab cannot see or close.
+  `/context` still prints inline. Left as is here; **owed a follow-up
+  issue**. live (both).
+- **§1: no drift in any flag or subcommand lab uses.** `--permission-mode`
+  still accepts `acceptEdits, auto, bypassPermissions, manual, dontAsk, plan`;
+  `--effort` still accepts `low|medium|high|xhigh|max`; `--model`,
+  `--remote-control [name]` and `--settings <file-or-json>` are unchanged. The
+  top-level flag set gained only `--allow-account-switch`. `auth logout`'s
+  help is byte-identical; `auth`, `auth login` and `auth status` differ in
+  wording only. Three behavior notes are recorded in §1, none changing lab:
+  `--permission-mode auto` starts in Manual when auto mode is unavailable
+  (2.1.323), `sonnet` and `haiku` are 1M upstream against 200K in
+  `contextWindows` (#45), and a spawn without `--effort` starts at medium
+  (2.1.354). CLI + changelog.
+- **§1: `opus` → Opus 5.6, `sonnet` → Sonnet 5.6.** Welcome headers of
+  2.1.357 spawns: `opus[1m]` "Opus 5.6", `sonnet` "Sonnet 5.6", `fable`
+  "Fable 5.2", `haiku` "Haiku 5.5". On this account `/status` in a `haiku`
+  session names `claude-sonnet-5-6` as its plan-mode model. The embedded
+  catalog could not be dumped (no JS source in the binary any more), so the
+  provider-specific defaults the earlier notes listed were not re-read. live.
+- **§3/§3a: three additive auth-status keys, and a new §3a probe.** Logged
+  in, `claude auth status --json` gains `consoleProfileSignInFirst`,
+  `consoleProfileSignInOffered` and `storedLoginOrganizationUuid` over the
+  2.1.322 key set; all ignored by lab (`ParseAuthStatus` reads by name).
+  `claude config` is gone, so `TestCompat_Live_configDirResolution` probes
+  with `auth status --json` (§3a). CLI/live (both).
+- **§2/§5: registry status and `/clear` rotation unchanged (2.1.357 only).**
+  In a scratch `claude --model haiku`, the registry read
+  `waiting("input needed")` with an `AskUserQuestion` up and `idle` after it
+  was answered. `/clear` had rotated `sessionId` by the first sample after
+  the keystroke (under 0.2 s), `status` stayed `idle`, and the fresh
+  `<sessionId>.jsonl` existed at once. Its `system`/`local_command` line
+  still carries `commandRun:{"command":"clear","args":""}` after the
+  `<local-command-caveat>` and `<command-name>/clear` user lines; the file
+  also has a `derived-from` line the 2.1.322 one did not list. The fixtures
+  stay at 2.1.284. live (2.1.357).
+- **§11 (`CLAUDE_AFK_TIMEOUT_MS`): runs A and B re-driven on 2.1.357, both
+  fire as written** beside the new Code Mode key — see the 2.1.357 re-probe
+  note in §11. live (2.1.357).
+- **Static markers: not comparable any more.** The raw-byte counts the
+  earlier notes tracked collapse on the ahead-of-time build (line counts
+  2.1.322 → 2.1.357: `toolUseResult` 92 → 4, `CLAUDE_AFK_TIMEOUT_MS` 6 → 1,
+  `api-request-blob` 7 → 2), because each string now appears about once in a
+  constant table instead of at every use in the source. Presence can still
+  be checked; counts carry no signal. Every coupling they stood in for was
+  driven live above instead. bundle.
+- **Not re-driven, so not claimed:** the `--remote-control` arm (every spawn
+  here was no-remote; the §12 *pending*-`tool_use` flush A/B and the §2
+  deep-link **capture** path with it), the §3b credential-refresh recipe (it
+  rotates the host's real OAuth family), the §8 interrupt (an `Escape` at a
+  *working* session — only the `Escape`-at-a-picker half was driven), the
+  logged-out `auth status` shape beyond the §3a probe's output, and the §2
+  permission-prompt and background-`Agent` registry legs. Their provenance
+  below is unchanged.
+- **Follow-ups owed, none changed here:** (1) the four stale chat-safe flags
+  above; (2) the "Chat about this" wording — the dock tooltip
+  (`QuestionDock.tsx`) and `docs/agents/provider-authoring.md` still say the
+  agent "asks what you want to know", and after a decline it asks nothing
+  (§7).
+
 Provenance legend:
 
 - **live** — observed on the installed Claude Code 2.1.198 during the M3
@@ -631,7 +794,7 @@ Provenance legend:
   stronger than a fixture (it is the shipped binary's own contract) but
   not observed end to end in a live flow.
 
-## 1. Spawn argv (`--remote-control` — optional since issue #163) — live (2.1.198; no-remote arm live 2.1.206); flags re-probed on 2.1.221 + 2.1.265 (2026-09-09) + 2.1.280 (2026-09-23) + 2.1.284 (2026-09-29) + 2.1.322 (2026-11-10)
+## 1. Spawn argv (`--remote-control` — optional since issue #163) — live (2.1.198; no-remote arm live 2.1.206); flags re-probed on 2.1.221 + 2.1.265 (2026-09-09) + 2.1.280 (2026-09-23) + 2.1.284 (2026-09-29) + 2.1.322 (2026-11-10) + 2.1.357 (2026-12-24)
 
 ```
 {claude} [--remote-control <session>] --permission-mode auto [--model M] [--effort E]
@@ -667,6 +830,16 @@ Provenance legend:
   all: lab spawns Linux containers only.
 - The `--permission-mode` value rename `default` → `manual` (a 2.1.220-era
   change) does not touch lab: lab pins `auto`, whose name did not move.
+- **`--permission-mode auto` can now start in Manual (2.1.323).** *"Fixed
+  `--permission-mode auto` or a settings `defaultMode: auto` starting in a
+  mode that could allow more when auto mode was unavailable. It now starts in
+  Manual mode, which asks first."* For lab that turns a silent widening into
+  a stall: an unattended run on an account or model where auto mode is
+  unavailable would sit on the first permission prompt, which the registry
+  reports as `waiting("permission prompt")` (§2) and lab shows as
+  `needs_input`. Recorded from the changelog; not reproduced (auto mode was
+  available on the probing account, and every 2.1.357 spawn showed `⏵⏵ auto
+  mode on`).
 - `--remote-control-session-name-prefix <prefix>` (default: hostname) is
   new since v0 — unused by lab, noted for the future.
 - **`--model` values are alias-keyed against claude's embedded catalog**, so a
@@ -677,7 +850,19 @@ Provenance legend:
   follow aliases. It pins `sonnet` at 200K while the Sonnet 5/5.5 catalog
   entries are `native_1m` on a first-party connection (the 2.1.284 note, #45).
   Since 2.1.322 it also pins `haiku` at 200K while Haiku 5.5 is `native_1m`.
-  This is a standing denominator question, not a pin break.
+  This is a standing denominator question, not a pin break. On 2.1.357 `opus`
+  → Opus 5.6 and `sonnet` → Sonnet 5.6 (2.1.354: both "1M context"), so
+  `sonnet` and `haiku` are both 1M upstream while the map says 200K — the same
+  #45 question, unchanged here. One observation for that decision: `/context`
+  in a 2.1.357 `haiku` session reads "35.6k/400k tokens" with "Auto-compact
+  window: auto (400k tokens)", so upstream's own meter divides by the
+  auto-compact window, not the raw 1M.
+- **No `--effort` means medium (2.1.354).** *"Changed effort to start at
+  medium on Opus 5.6 and Sonnet 5.6: a level or auto-compact window you saved
+  for Opus 5.5 or Sonnet 5.5 doesn't carry over."* Every 2.1.357 spawn
+  without `--effort` showed "with medium effort" in its welcome header
+  (`opus[1m]`, `sonnet`, `fable` and `haiku`). A lab run that passes
+  `--effort` is unaffected; one that passes none gets medium.
 - Flag order model-then-effort is lab's own pinned M3 constant (v0
   appended effort-then-model; claude accepts both orders). Snapshot test:
   `TestCompat_SpawnArgvSnapshot`.
@@ -691,7 +876,7 @@ Provenance legend:
   coupling; the snapshot (`TestCompat_SpawnArgvUltracodeSnapshot`) guards only
   that the builder still prepends it as one trailing positional.
 
-## 2. Deep-link registry (`~/.claude/sessions/<pid>.json`) — live (2.1.198); status live (2.1.284, 2026-10-09); status + `/clear` rotation re-probed (2.1.322, 2026-11-10)
+## 2. Deep-link registry (`~/.claude/sessions/<pid>.json`) — live (2.1.198); status live (2.1.284, 2026-10-09); status + `/clear` rotation re-probed (2.1.322, 2026-11-10; 2.1.357, 2026-12-24)
 
 - One file per live claude process; observed 2.1.198 shape captured in
   `testdata/registry-2.1.198.json` (pid/ids/timestamps anonymized, keys
@@ -811,7 +996,7 @@ Provenance legend:
   graceful exit only (SIGKILL leaves stale files ⇒ pid-alive where the
   namespace allows + newest-startedAt filtering).
 
-## 3. Auth status + login flow — status live (2.1.198), URL shape fixture (2.1.150); status re-probed on 2.1.221 + 2.1.265 (2026-09-09) + 2.1.280 (2026-09-23) + 2.1.284 (2026-09-29) + 2.1.322 (2026-11-10)
+## 3. Auth status + login flow — status live (2.1.198), URL shape fixture (2.1.150); status re-probed on 2.1.221 + 2.1.265 (2026-09-09) + 2.1.280 (2026-09-23) + 2.1.284 (2026-09-29) + 2.1.322 (2026-11-10) + 2.1.357 (2026-12-24)
 
 - `claude auth status --json`: exits 0 when logged in on 2.1.198;
   top-level keys observed live: `apiProvider`, `authMethod`, `email`,
@@ -840,13 +1025,26 @@ Provenance legend:
   20s, loginPoll 1s, authTTL 30s, bridgeTimeout 30s, poll cadence 200ms,
   login code cap 4096.
 
-## 3a. Config-dir resolution (`CLAUDE_CONFIG_DIR`) — live (2.1.214 2026-07-22; 2.1.198 re-probed 2026-07-23; 2.1.220 + 2.1.221 + 2.1.265 + 2.1.280 + 2.1.284 + 2.1.322 re-probed)
+## 3a. Config-dir resolution (`CLAUDE_CONFIG_DIR`) — live (2.1.214 2026-07-22; 2.1.198 re-probed 2026-07-23; 2.1.220 + 2.1.221 + 2.1.265 + 2.1.280 + 2.1.284 + 2.1.322 re-probed; 2.1.322 + 2.1.357 re-probed 2026-12-24 with the new probe)
 
 - `CLAUDE_CONFIG_DIR` outranks HOME for **all** claude state: with it set,
   `.claude.json`, `projects/` (transcripts), `backups/`, and the
   credentials file all land under `$CLAUDE_CONFIG_DIR`; HOME receives only
   `.cache`. Probed live with `claude config set theme dark` against fresh
   temp dirs (2.1.214 and 2.1.198 agree).
+- **The probe is `claude auth status --json` since the 2.1.357 pin.** 2.1.357
+  has no `config` subcommand: `claude config set theme dark` answers
+  `"config" isn't a Claude Code command, so this would have started a
+  session`, exits 0 and writes nothing, so the old probe would report a
+  resolution failure that is not one. `auth status --json` creates
+  `.claude.json` (and `backups/`) on the way, logged in or not, in the
+  directory it resolved — under `$CLAUDE_CONFIG_DIR` and never under HOME, on
+  2.1.322 and 2.1.357 alike, for both the plain and the nested
+  `<home>/.claude` layout. Its output also names the directory outright
+  (`configDirectory`, `projectsDirectory`), which the test logs but does not
+  assert. (On 2.1.322 the old probe already printed "Not logged in · Please
+  run /login" — `config` was no longer a real subcommand there either; the
+  file landed as a side effect of start-up.)
 - An **empty** value is **VERSION-DEPENDENT — never rely on it** (the
   regression behind the 2026-07-23 "chat never reaches the instance"
   outage). On 2.1.214 empty behaves as unset (full HOME fallback). On
@@ -1263,6 +1461,30 @@ and (2.1.284, issue #79) `TestCompat_TranscriptClear284_rendersOnce` +
   in-memory, so after a lab restart the warning disappears from subsequent
   parses (later seqs shift down one). Pinned by the `TestBackstop_*` tests in
   `claudecode` and `TestCompat_LiveTranscripts_resolutionShapes`.
+
+  **Only a `user` event resolves a dialog — the `api-request-blob` echo does
+  not (LIVE BUG FOUND AND FIXED, 2026-12-24, 2.1.357).** The transcript also
+  carries request records: `api-request-blob` lines (keys `type`, `hash`,
+  `sessionId`, `message`) whose `message` echoes a request message — role
+  `user` or `system` — **including its `tool_result` blocks**, but with no
+  top-level `toolUseResult` / `toolDenialKind`. `foldTranscript`'s first pass
+  took the resolution of a dialog from ANY line carrying a matching
+  `tool_result` block, last one wins. On 2.1.357 the echo can follow the real
+  user event (captured: a plan rejection's user event on one line, its echo
+  two lines later), so the empty echo overwrote the recorded resolution and
+  an approved or rejected plan rendered **Dismissed**. On 2.1.322 the records
+  exist too but were seen only ahead of the user event, which is why nothing
+  surfaced there. The first pass now skips every line whose `type` is not
+  `user`; the second pass already ignored these records (its type switch
+  drops everything but `user`/`assistant`/`system`/`queue-operation`/
+  `attachment`). Pinned in both orders by
+  `TestParseTranscript_requestBlobEchoNeverResolvesADialog`. The other
+  bookkeeping records in a 2.1.357 transcript (`api-request`, `api-request-shape`,
+  `api-request-route`, `data-flow-records`, `tools-used`, `atis-latch`,
+  `session-owner`) carry no `message` and fall through the same default. The
+  2.1.357 user event that resolves a dialog also gained additive top-level
+  keys lab does not read (`permissionDecision`, `userFeedback`,
+  `feedbackTyped`, `holdsPersonsWords`, `promptId`).
 - **Rotation on `/clear` and `/rewind` (the sessionId → transcript file
   rotates; lab follows by effect)**: `/clear` calls `setConversationId(newUUID)`
   → a brand-new `<newSessionId>.jsonl`; the old file is left intact and
@@ -1424,7 +1646,7 @@ send-keys recipe above is unchanged. The UI shows **no queue affordance**:
 no optimistic echo, no "queued" hint — the reply becomes visible only
 when the transcript reflects it.
 
-## 7. Dialog keystroke recipes — live (2.1.198, 2026-07-08; multi-select re-driven 2026-07-09; whole suite re-driven live on 2.1.220, 2.1.221, 2.1.265, 2.1.280, 2.1.284 AND 2.1.322; plan picker → 3 rows 2026-09-09; every plan row + the pre-first-key settle 2026-09-23; every row re-driven 2026-09-29 + 2026-11-10; "Chat about this" row first driven 2026-11-10 — flat pickers FAIL)
+## 7. Dialog keystroke recipes — live (2.1.198, 2026-07-08; multi-select re-driven 2026-07-09; whole suite re-driven live on 2.1.220, 2.1.221, 2.1.265, 2.1.280, 2.1.284 AND 2.1.322; plan picker → 3 rows 2026-09-09; every plan row + the pre-first-key settle 2026-09-23; every row re-driven 2026-09-29 + 2026-11-10; "Chat about this" row first driven 2026-11-10 — flat pickers FAIL; 2.1.357, 2026-12-24: the row is gone and the action is one Escape, a single multi-select question lost its review screen, flat pickers driven)
 
 An interactive dialog is an **unanswered** `tool_use` in the transcript (or,
 live, the §9 spool — one mapper, two sources) for a recognised tool. Option
@@ -1514,10 +1736,13 @@ Favorite pet?
 ❯ 1. Dog                   (description on the next line)
   2. Cat
   3. Type something.       ← free-text row, ALWAYS present (modeled as "Other", IsOther)
-──────────────
-  4. Chat about this       ← trailing synth row, not an Option; driven by index (see "Chat about this" below)
 ```
 
+- Through 2.1.322 a divider and a fourth row, `4. Chat about this`, followed
+  the free-text row. 2.1.339 removed it ("Removed option previews and the
+  "Chat about this" row from Claude's questions in the terminal"); the 2.1.357
+  picker ends on the free-text row, which now reads "Type something else", and
+  its footer is `↑/↓ to navigate · … · esc to cancel`.
 - lab models the listed options **plus** the free-text row in `Options`; its
   stable label is **"Other"** while the 2.1.198 TUI renders **"Type
   something."** — a deliberate, documented divergence: the label is lab UI
@@ -1533,10 +1758,12 @@ Favorite pet?
   was wrong on 2.1.198: **`Enter` on the empty "Type something." row DECLINES
   the whole dialog** (recorded `toolUseResult:"User rejected tool use"`,
   `toolDenialKind:"user-rejected"`). The same type-first path drives the plan
-  feedback row.
+  feedback row. Driven live on a FLAT picker for the first time on 2026-12-24
+  (`TestCompat_Live_flatPickers/single-select-free-text`: index 2, "Ferret"
+  recorded verbatim).
 
-**Multi-select picker** (`multiSelect:true`, flat or in a form) — the tab bar
-gains a "✔ Submit" tab. Row model (live):
+**Multi-select picker** (`multiSelect:true`, flat or in a form) — in a form
+the tab bar gains a "✔ Submit" tab. Row model (live):
 
 ```
 Which toppings?
@@ -1544,19 +1771,29 @@ Which toppings?
   2. [ ] Onions
   3. [ ] Type something    ← free-text row: pasting text FILLS + CHECKS it
      Submit                ← UNNUMBERED, navigable row BELOW "Type something"
-──────────────
-  4. Chat about this
 ```
 
-- Navigation row order: options… (incl. the free-text row), Submit, Chat
-  about this. The Submit row's 0-based navigation index = len(modeled rows),
+- Navigation row order: options… (incl. the free-text row), Submit. (Through
+  2.1.322 a `4. Chat about this` row followed Submit; removed in 2.1.339.)
+  The Submit row's 0-based navigation index = len(modeled rows),
   so the commit walks `Down × (len(modeled rows) − cursor)` onto it — one
   Down per op (universal rule above).
 - Recipe: `[Down/Space walk toggling each selected row][optional: Down-walk
-  onto the free-text row, PasteText][Down onto Submit][Enter]`, then the
-  review step (below). Selected indices are validated (in-range, no
-  duplicates, ascending walk, never the free-text row's index — its text IS
-  its toggle, riding `other_text`).
+  onto the free-text row, PasteText][Down onto Submit][Enter]`, then — in a
+  multi-question form only — the review step (below). Selected indices are
+  validated (in-range, no duplicates, ascending walk, never the free-text
+  row's index — its text IS its toggle, riding `other_text`).
+- **A SINGLE multi-select question no longer has a review screen (LIVE DRIFT
+  FOUND AND FIXED, 2026-12-24, 2.1.357)**: the Submit-row `Enter` resolves the
+  dialog. Through 2.1.322 the same question ended on "Review your answers"
+  and the recipe sent one more `Enter`; on 2.1.357 that trailing `Enter`
+  would land in the composer. `DialogKeystrokes` now returns `multiSelectOps`
+  without `reviewOps` for a flat multi-select (`TestCompat_DialogKeystrokes`).
+  Driven live by `TestCompat_Live_flatPickers/multi-select-toggle-and-free-text`
+  (toggle Onions, paste "no anchovies", Submit — recorded as that segment
+  set). On 2.1.322 the new recipe stops on the review screen and the dialog
+  stays open, which is why that subtest fails there; the upstream changelog
+  does not mention the change.
 - **LIVE BUG FIXED (2026-07-08)**: the previously shipped recipe confirmed
   with a bare `Enter` after the Space walk — but **`Enter` on an option row
   TOGGLES exactly like Space** (observed: it flipped the last selection OFF,
@@ -1591,12 +1828,12 @@ question order — no transition keys (keyDelay pacing still applies) — then
 the review step. Answers are **positional** (`answers[i]` answers
 `Questions[i]`; `POST /runs/{id}/answer` carries them in `answers`).
 
-**Review step** — present iff the form carries the "✔ Submit" tab: **N ≥ 2
-questions, or a single multiSelect question**. (Live-driven for N=2 and for
-the single multiSelect case; a multi-question form of ONLY single-select
-questions was not separately driven — its review step is derived from the
-tab model, flagged honestly here, and the §5 backstop catches drift.) Screen
-(live):
+**Review step** — present for **N ≥ 2 questions**. Through 2.1.322 a single
+multiSelect question had it too; on 2.1.357 it does not (see the multi-select
+picker above). (Live-driven for N=2; a multi-question form of ONLY
+single-select questions was not separately driven — its review step is
+derived from the tab model, flagged honestly here, and the §5 backstop
+catches drift.) Screen (live):
 
 ```
 Review your answers
@@ -1661,92 +1898,88 @@ Claude has written up a plan and is ready to execute. Would you like to proceed?
   bare "User rejected tool use", so the recipe requires feedback text on it).
 
 **Chat about this** (issue #58) — the dock's "talk about this question
-first" action. It is the picker's **own trailing "Chat about this" row**,
-selected exactly where the operator chose it, and nothing more: no `Escape`,
-no text, no extra wait. claude then asks the operator what they want to know,
-and the operator answers with an ordinary reply (maintainer decisions on
-PR #60). It is one more answer shape of `POST /runs/{id}/answer`
+first" action. **Since the 2.1.357 pin it is ONE `Escape`** (maintainer
+decision, reversing PR #60), on every question shape:
+
+```
+single question:      [Escape]
+multi-question form:  [Escape]      (the earlier answers are validated, not played)
+```
+
+It is one more answer shape of `POST /runs/{id}/answer`
 (`DialogAnswer.Chat` / `QuestionAnswer.Chat`), built by `DialogKeystrokes`
-and played and paced like any answer (snapshot
-`TestCompat_ChatAboutThisKeystrokes`):
+(`chatOps`) and played like any answer, behind the same pre-first-key settle
+(snapshot `TestCompat_ChatAboutThisKeystrokes`).
 
-```
-single question:      [Down × row] [Enter]
-multi-question form:  [recipe of question 0] … [recipe of question k−1] [Down × row_k] [Enter]
-```
-
-- **Every question picker has the row** — each question of a form carries
-  its own — so on a form the recipe must be on question *k* when it chooses
-  it. The operator's answers to questions 0..k−1 are therefore **entered
-  first, exactly as given** (their ordinary per-question recipes; committing
-  one auto-advances), then the row is chosen on question *k*. That is the
-  only way claude can tell which question the operator wants to talk about
-  and what they had already decided: *"second option on the first question,
-  chat about the second"* plays `[Down][Enter]` and then walks onto the
-  second picker's row. Nothing follows the row's `Enter` — no later
-  question, no review step.
-- **`row`** is the row's 0-based navigation index on that question's picker
-  (`chatRowOps`), a downward-only walk from the top row (universal rules
-  above: no climb, one named key per op):
-
-  | Picker | Navigation order | `row` |
-  | --- | --- | --- |
-  | single-select | modeled rows (options + free-text row), Chat about this | `len(Options)` |
-  | multi-select | modeled rows, Submit, Chat about this | `len(Options) + 1` |
-
-- **Wire shape.** Single-question dialog: `{tool_id, chat: true}` with no
-  answer field. Multi-question dialog: `answers` holds the answers to the
-  questions before the chat, in order, and ends with one `{chat: true}`
+- **Why it changed.** Through 2.1.322 every question picker ended in its own
+  "Chat about this" row, and PR #60 made the action a downward walk onto that
+  row (`chatRowOps`), after entering the operator's earlier answers on a form.
+  2.1.339 removed the row, so on 2.1.357 there is nothing to walk onto: by
+  the wrap rule above the old walk runs one row past the end and wraps onto
+  row 0, where its `Enter` picks or toggles the first option (derived, not
+  driven). The maintainer chose the `Escape` over dropping the action.
+- **What the `Escape` does (LIVE, 2026-12-24, 2.1.357)** —
+  `TestCompat_Live_chatAboutThis`, four shapes (a single-select question, a
+  multi-select question, the two-question form with the chat on its first
+  question, and the same form with the second option picked on the first
+  question and the chat on the second). On all four it **declines the whole
+  dialog**: the `tool_result` is the rejection text ("The user doesn't want
+  to proceed with this tool use. … STOP what you are doing and wait for the
+  user to tell you how to proceed."), `is_error:true`, with top-level
+  `toolUseResult:"User rejected tool use"` and
+  `toolDenialKind:"user-rejected"`, followed by a user text line
+  `[Request interrupted by user for tool use]`. The pane shows "Declined to
+  answer Claude's questions:" with every question listed, and claude **stops
+  and waits** at the composer. `ReadChat` renders the dialog `Dismissed`, and
+  no backstop warning is emitted.
+- **A form's earlier answers are not played.** The `Escape` declines the form
+  from whichever question is showing, so entering answers first would only
+  have them discarded. They are still **validated** — a chat entry behind a
+  bad answer fails at the door and plays nothing — and then dropped. What
+  this loses against PR #60's recipe: claude is no longer told which question
+  the operator wanted to talk about or what they had already decided; the
+  operator says so in their reply.
+- **The same result on 2.1.322.** The suite's four shapes pass on the
+  outgoing binary too, so the `Escape` does not depend on the row being gone.
+- **Wire shape (unchanged).** Single-question dialog: `{tool_id, chat: true}`
+  with no answer field. Multi-question dialog: `answers` holds the answers to
+  the questions before the chat, in order, and ends with one `{chat: true}`
   entry — so it is shorter than the question list unless the chat is on the
   last question. Validation is at the door, before any key: a chat entry
   carries no `index`/`selected`/`other_text`; nothing may follow it; the
   top-level `chat` is not accepted on a form; every earlier entry must be a
   valid answer to its question (all `ErrInvalidReply`); and only an
   answerable dialog of kind question accepts it (a plan review is
-  `ErrDialogNotAnswerable` — its picker has no such row). The dock keeps the
-  action off until every earlier question has an answer. The whole recipe
-  runs inside one `AnswerDialog` call under the chat service's per-session
-  lock, behind the same live tool_id re-read as any answer.
-- **NOT YET DRIVEN LIVE — the recipe is built from the row models above.**
-  The multi-select navigation order (options, Submit, Chat about this) was
-  observed live on 2026-07-09 and the single-select row sits last in the
-  captured picker, but the walk **onto** the row and the `Enter` on it were
-  never played against a real picker. Inferred: (1) the `──` divider above
-  the row is not a navigation stop; (2) choosing the row on question *k* of a
-  form ends the whole form. Neither the implementing environment nor PR #60's
-  landing session could drive a live picker (the latter had a logged-in
-  claude but was not permitted to spawn a nested one).
-  `TestCompat_Live_chatAboutThisRow` is the owed live run (§Live
-  re-verification).
-- **What a wrong index does.** One row short on a single-select picker lands
-  on the empty free-text row, where `Enter` declines the whole dialog (live,
-  2026-07-08). One row long **wraps to row 0** (Up/Down wrap) and the `Enter`
-  **picks the first option** (single-select) or toggles it (multi-select);
-  on a form that also advances to the next question and leaves the dialog
-  pending off its first picker. On a multi-select picker one row short lands
-  on Submit. These are the desyncs the §5 backstop exists for, so a chat
-  answer records its own intent: no answer may be recorded for the chat
-  question or any later one. If one is, the chat shows `Dialog answer may
-  not have landed: lab chose "Chat about this" for "<question>", but the
-  transcript recorded the answer "<answer>"`
-  (`TestBackstop_chatAboutThis_recordedAnswer_warns`).
-- **Resolution shape — not captured.** What the transcript records after the
-  row is chosen is unknown, including what it says about the earlier answers
-  of a form. Rendering and verification do not depend on it:
-  `questionOutcome` collapses any denial, any absent or unreadable result and
-  an empty answers map to `Dismissed`, and the chat intent verifies silently
-  on all of those and on a result that records answers for the EARLIER
-  questions only (`TestBackstop_chatAboutThis_dismissedWithoutWarning`,
-  `…_earlierAnswersRecorded_silent`). The earlier answers themselves are not
-  verified. A chat intent replaces a stale pick intent left by an earlier
-  attempt on the same pending picker.
-- **Hazard (accepted).** If the picker resolves on its own between the
-  tool_id re-read and the first key (an AFK run's 60s timeout landing in that
-  window), the recipe's keys reach the composer of a working turn, where
-  `Down` and `Enter` on an empty box are expected to be inert. Nothing is
-  interrupted and nothing is sent.
-- **Pinned unverified-live.** The row indices, the form behaviour and the
-  resolution shape — all on the next live sweep.
+  `ErrDialogNotAnswerable` — there an `Escape` would reject the plan). The
+  dock keeps the action off until every earlier question has an answer. The
+  recipe runs inside one `AnswerDialog` call under the chat service's
+  per-session lock, behind the same live tool_id re-read as any answer.
+- **Backstop.** A chat answer records its own intent: no answer may be
+  recorded for the chat question or any later one. A decline, an absent or
+  unreadable result and an empty answers map all verify silently
+  (`TestBackstop_chatAboutThis_dismissedWithoutWarning`); a recorded answer
+  warns `Dialog answer may not have landed: lab chose "Chat about this" for
+  "<question>", but the transcript recorded the answer "<answer>"`
+  (`TestBackstop_chatAboutThis_recordedAnswer_warns`). With nothing but an
+  `Escape` played, lab itself can no longer cause that outcome; the warning
+  now means something else answered the picker first.
+- **HAZARD — `Escape` is also the interrupt key (§8).** It declines a dialog
+  only while the picker is up. If the picker has resolved between the
+  tool_id re-read and the key landing — answered in the TUI or on claude.ai,
+  or closed by an AFK run's 60s timeout — the same `Escape` reaches a
+  working session and **interrupts the turn**. PR #60's walk was inert in
+  that window (`Down` and `Enter` on an empty composer); this recipe is not.
+  The window is the settle (500ms) plus tmux latency after a re-read that
+  found the dialog pending, and manual runs defeat the timeout (§11), so the
+  exposure is an AFK run answered in the last moments of its 60s. Accepted
+  with the decision; not driven live.
+- **Follow-up owed (not changed here).** The dock's tooltip
+  (`web/src/routes/runchat/QuestionDock.tsx`: "Talk about this question first
+  — <agent> asks what you want to know") and `docs/agents/provider-authoring.md`
+  still describe the old behavior — claude asking what the operator wants to
+  know after the row is chosen, and a form's earlier answers being entered.
+  After a decline claude waits and asks nothing. The `internal/chat`
+  `AnswerDialog` comment says the same.
 
 **Timeout**: any of these pickers left unanswered resolves ITSELF after 60s
 (§5 afkTimeout) — an answer sent after that 409s on the tool_id re-read, and
@@ -1779,11 +2012,15 @@ confirm; the two controls do not share a glyph (ADR-0029 decision 6). The
 interrupt is distinct from a run Stop: it never touches the session
 lifecycle, the budget clock, the claim, or the three-strikes counter
 (issue #7 decision 12) — intervention neutrality is structural (nothing
-in the chat path writes a run outcome). The §7 "Chat about this" action
-(issue #58) does **not** use this key: it selects the picker's own row.
+in the chat path writes a run outcome). **Since the 2.1.357 pin the §7 "Chat
+about this" action (issue #58) sends this same key**: one `Escape` at a
+pending question picker declines the dialog. The two sends differ only in
+what is on screen when the key lands, which is the hazard §7 records — an
+`Escape` meant for a picker that has already gone interrupts the turn instead.
 fixture — the send is tmux-hermetic;
 the claude-side Escape-interrupts-the-turn behavior is re-verified live
-on upgrades.
+on upgrades (it was **not** re-driven for the 2.1.357 pin; the
+Escape-declines-a-picker behavior was, four times — §7).
 
 **Two 2.1.221 notes that live next to this recipe** (neither changed a pin;
 both are recorded so the next sweep does not re-investigate them):
@@ -1845,9 +2082,10 @@ file's `hooks` block **additively** over the repo-shipped `.claude` settings
 settings file under its runtime dir and appends `--settings <path>` to the spawn
 argv **before** the trailing prompt positional (`claude [options] [prompt]`), so
 the flag is never swallowed as prompt text. Hooks fire normally under
-`--remote-control <name> --permission-mode auto`. Since issue #124 the same
-file also carries an `"env"` block (`CLAUDE_AFK_TIMEOUT_MS` — the dialog
-auto-dismiss override, §11), merged the same way.
+`--remote-control <name> --permission-mode auto`. The same file carries an
+`"env"` block, merged the same way: always `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE`
+(below, since the 2.1.357 pin) and, since issue #124, `CLAUDE_AFK_TIMEOUT_MS`
+when a dialog timeout is set (the dialog auto-dismiss override, §11).
 
 **Settings shape** (the block lab generates):
 
@@ -1859,12 +2097,31 @@ auto-dismiss override, §11), merged the same way.
     "PostToolUse": [{ "matcher": "AskUserQuestion|ExitPlanMode",
                       "hooks": [{ "type": "command", "command": "rm -f <spool>" }] }]
   },
-  "env": { "CLAUDE_AFK_TIMEOUT_MS": "<ms>" }
+  "env": { "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE": "0", "CLAUDE_AFK_TIMEOUT_MS": "<ms>" }
 }
 ```
 
 `hooks` carries exactly `PreToolUse` + `PostToolUse` (no `Notification` since
-issue #79); `env` is present only when a dialog timeout is set (§11).
+issue #79). `env` is always present and always carries
+`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: "0"`; `CLAUDE_AFK_TIMEOUT_MS` joins it
+only when a dialog timeout is set (§11).
+
+**Code Mode is switched off on every run (2.1.357 pin, live 2026-12-24).**
+Code Mode arrived in 2.1.323 as "an experimental opt-in in which Claude writes
+JavaScript to call its tools". On 2.1.357 a session starts in it **unasked**,
+from the second session of a config dir on (re-observed 2026-12-24 in a
+config dir with earlier sessions; the first-session half was not re-driven
+that day): its tool calls go through a `REPL`
+tool, and the transcript gains `isVirtual` records and `repl-mode` lines. No
+coupling in this document was verified against that session shape, so
+`Provider.Setup` writes `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE="0"` into every
+settings file (`envCodeMode`, `dialogspool.go`); `Env` is no longer
+`omitempty`, so an AFK run's file is no longer the hooks-only payload. Pinned
+by `TestSetup_shapeAndArgs`, `TestSetup_dialogTimeoutEnvBlock` and
+`TestCompat_HookSettings_noNotification`. The live rig spawns with the same
+file for the same reason (§ Live re-verification). If a future version drops
+the variable or ignores it in a settings `env` block, the symptom is `REPL`
+tool chips and `isVirtual` lines in a fresh run's transcript.
 
 - The `matcher` is a regex over the **tool name** for Pre/PostToolUse;
   `AskUserQuestion|ExitPlanMode` is an alternation.
@@ -1935,7 +2192,7 @@ When a Claude Code upgrade breaks live dialog capture, re-verify: the settings
 and that `--settings` still merges additively — then update the port, the
 fixtures, the tests, and this section in one commit.
 
-## 10. Builtin slash-command catalog — bundle extraction (2.1.198, 2026-07-08; re-scraped 2.1.220, 2.1.221, 2.1.265, 2.1.280, 2.1.284 + 2.1.322)
+## 10. Builtin slash-command catalog — bundle extraction (2.1.198, 2026-07-08; re-scraped 2.1.220, 2.1.221, 2.1.265, 2.1.280, 2.1.284 + 2.1.322); read from the live "/" menu since 2.1.357 (2026-12-24)
 
 The command catalog (issue #51 decision 5; `claudecode/commands.go`, served
 as `GET /api/v1/runs/{id}/commands`) merges a **pinned builtin table** with
@@ -1944,7 +2201,13 @@ binary's embedded JS — strings dump via `tr -c '[:print:]' '\n' <
 .claude-wrapped`, then matching the `{type:"local|local-jsx|prompt",
 name:"…",description:"…",argumentHint:"…",aliases:[…]}` command definitions —
 descriptions and argHints **verbatim**, primary names only. Pinned by
-`TestCompat_BuiltinCommands_pinned` (clear's exact row + the chat-safe set).
+`TestCompat_BuiltinCommands_pinned` (clear's exact row, the rows the 2.1.357
+pin reworded, and the chat-safe set). **That extraction no longer works**:
+since 2.1.339 the binaries are compiled ahead of time and carry no JS source,
+so the command-definition match finds nothing. From the 2.1.357 pin on the
+table is read from the **live "/" menu** — see the 2.1.357 subsection for the
+method. The tables below keep their 2.1.198 notes; the current texts are in
+`commands.go`.
 
 Curation rule: **ChatSafe=true** iff the command executes inline and returns
 to the prompt; **false** for anything that opens an interactive
@@ -1962,7 +2225,7 @@ Chat-safe rows (served to the composer), in pinned order:
 | `usage` | | aliases `cost`,`stats` |
 | `status` | | prints the status panel inline |
 | `export` | `[filename]` | |
-| `release-notes` | | |
+| `changelog` | | `release-notes` through 2.1.322; renamed in 2.1.345 ("the old name still works"), so `release-notes` is now an alias and is not served |
 | `init` | | description getter is env-dependent (`CLAUDE_CODE_NEW_INIT` alt text); pinned to the default branch |
 | `review` | `[pr number]` | type `prompt` — runs as a model turn |
 | `security-review` | | type `prompt` |
@@ -2301,7 +2564,75 @@ verbatim in each raw binary, plus the prefix-match name-set diff.
   product decision" rule. `restart` would also fight lab's management of the
   session.
 
-## 11. Dialog auto-dismiss timeout (CLAUDE_AFK_TIMEOUT_MS) — live (2.1.198, 2026-07-10; re-probed 2.1.221 + 2.1.265 2026-09-09 — see caveat; runs A and B re-driven 2.1.265 + 2.1.280 2026-09-23, caveat closed; runs A and B re-driven 2.1.280 + 2.1.284 2026-09-29; runs A and B re-driven 2.1.284 + 2.1.322 2026-11-10)
+### 2.1.357 re-read (2026-12-24) — twelve pinned rows moved, and the method changed
+
+**The extraction above no longer works.** 2.1.339 "Changed the binaries for
+every platform to be compiled ahead of time". The 2.1.357 artifact carries no
+JS source, so the `{type:…,name:…,description:…}` definition match and the
+prefix-match name-set diff both find nothing. Plain strings survive in a
+constant table, so a verbatim reverse-grep still answers "is this text in
+the binary", but no longer "which command owns it".
+
+**New method: read the live "/" menu.** In a scratch session under tmux
+(2.1.357, `--model haiku`, the §9 settings file), for each pinned name type
+`/<name>` into the composer and capture the pane: the highlighted menu row
+gives the **description**. Then type a space: the composer line shows the
+**argHint** after the name (`❯ /clear  [name]`). Clear the line with `C-u`
+between names; widen the window (420 columns here) so long descriptions do
+not wrap. This is harness observation of a probe, like the live rig's
+picker wait — nothing in production reads the pane. The 2.1.322 menu was
+read the same way for the rows in doubt.
+
+- **Eleven texts reworded, `commands.go` updated** (old → new, all read from
+  the 2.1.357 menu; the 2.1.322 menu still showed the old `clear`, `mcp` and
+  `resume` texts):
+
+  | row | was | is |
+  | --- | --- | --- |
+  | `clear` | Start a new session with empty context; previous session stays on disk (resumable with /resume) | Start a new session with empty context; loops carry over, and the old one stays in /resume |
+  | `context` | Visualize current context usage as a colored grid | Show what fills the context |
+  | `status` | Show Claude Code status including version, model, account, API connectivity, and tool statuses | Show version, account, model, MCP servers, and setup warnings |
+  | `export` | Export the current conversation to a file or clipboard | Export this session to a file or clipboard |
+  | `add-dir` | Add a new working directory | Add a working directory |
+  | `mcp` (argHint) | `[reconnect (<server>\|all)\|enable\|disable [<server>\|all]]` | `[reconnect\|enable\|disable (<server>\|all)]` |
+  | `plan` | Enable plan mode or view the current session plan | Turn on plan mode or view the plan |
+  | `resume` | Resume a previous conversation / `[conversation id or search term]` | Resume a previous session / `[session ID or search term]` |
+  | `rewind` | Restore the code and/or conversation to a previous point | Restore earlier code, conversation, or both |
+  | `statusline` | Set up Claude Code's status line UI | Set up the status line |
+  | `terminal-setup` | Install Shift+Enter key binding for newlines | Set up Shift+Enter for newlines |
+
+  `clear`'s row is the §10 anchor: its description changed, its argHint
+  (`[name]`), role and position did not.
+- **`release-notes` is now `changelog`** (2.1.345: "Changed `/release-notes`
+  to `/changelog` … the old name still works"). The 2.1.357 menu has a
+  `/changelog` row and no `/release-notes` row (the alias itself was not
+  run). Description unchanged ("View release notes"). The pinned row was
+  renamed and keeps its place in the chat-safe order; the chat-safe set is
+  still nine rows.
+- **Every other pinned row reads as pinned** on the 2.1.357 menu, with three
+  differences **left unchanged** — all on curated-out rows, so the served
+  surface does not move, and the two argHints read the same on the 2.1.322
+  menu, so they are not drift from this bump:
+  - `model`: the menu reads "Switch model (currently <model>)" with argHint
+    `[model]`; the table pins "Set the AI model for Claude Code" / `<model>`.
+    2.1.322 read "Set the AI model for Claude Code (currently <model>)" /
+    `[model]`. The pinned description is still a string in the 2.1.357
+    binary; whether it is still what a non-TUI surface shows was not
+    determined.
+  - `doctor`: the menu shows argHint `[prompt-audit [<path>]]` (also on
+    2.1.322); the table pins none.
+- **Chat-safe verdicts: four are stale.** `usage`, `status`, `export` and
+  `changelog` open a panel that replaces the composer until `Escape`, on
+  both binaries (the 2.1.357 note above has the footers). The 2.1.198 table
+  recorded `status` as printing inline; when each panel appeared was not
+  traced. Not changed in this bump; owed a follow-up issue.
+- **Name set: not re-diffed.** Without the definition match there is no
+  cheap list of all builtin names; the menu was read only for the pinned
+  rows. Names seen in passing that are not pinned and stay unpinned under
+  the "widening the served surface is a product decision" rule: `access`,
+  `advisor`, `artifacts`, `auto-mode-setup`, `effort`.
+
+## 11. Dialog auto-dismiss timeout (CLAUDE_AFK_TIMEOUT_MS) — live (2.1.198, 2026-07-10; re-probed 2.1.221 + 2.1.265 2026-09-09 — see caveat; runs A and B re-driven 2.1.265 + 2.1.280 2026-09-23, caveat closed; runs A and B re-driven 2.1.280 + 2.1.284 2026-09-29; runs A and B re-driven 2.1.284 + 2.1.322 2026-11-10; runs A and B re-driven 2.1.357 2026-12-24)
 
 The 60s picker self-resolve (§5 afkTimeout, §7 Timeout) is the DEFAULT of an
 undocumented env knob, not a constant — and lab defeats it for manual runs
@@ -2428,7 +2759,21 @@ safe on the new pin. Harness note: the probe's composer-ready wait needed
 the same `<mode> mode on` marker as the live rig, because the 2.1.322
 auto-mode footer drops "? for shortcuts" (the 2.1.322 note).
 
-## 12. Spawning WITHOUT `--remote-control` — live (2.1.206, 2026-07-14); recipe arm re-driven live on 2.1.220, 2.1.221, 2.1.265, 2.1.280, 2.1.284 + 2.1.322
+**2.1.357 re-probe (2026-12-24) — runs A and B fire as written, beside the
+Code Mode switch.** Same recipe on the PT_INTERP-patched 2.1.357 musl
+artifact only (the 2.1.322 half stands from 2026-11-10), with the env block
+in the shape `Setup` now writes: `{"env":{"CLAUDE_CODE_EXPERIMENTAL_CODE_MODE":"0",
+"CLAUDE_AFK_TIMEOUT_MS":"<ms>"}}`. Run A (`5000`): the undriven single-select
+`AskUserQuestion` self-resolved **5.0 s** after the picker came up; the
+transcript carried exactly one `afkTimeoutMs:5000` line with `answers:{}`.
+The pane text is now "No response after 5s · continued without an answer"
+(a middle dot where 2.1.322 had a dash; lab never matches it). Run B
+(`2147483647`): the undriven picker was **byte-identical at +30s/+62s/+95s**
+to the picker-up capture, with zero `afkTimeoutMs` lines. So the second key
+in the block does not disturb the first, and the manual-run policy is safe
+on this pin.
+
+## 12. Spawning WITHOUT `--remote-control` — live (2.1.206, 2026-07-14); recipe arm re-driven live on 2.1.220, 2.1.221, 2.1.265, 2.1.280, 2.1.284, 2.1.322 + 2.1.357
 
 Issue #163 turns `--remote-control` into a lab-gated knob (default off), which
 puts four couplings on trial: the process lifecycle (the AFK done-signal's
@@ -2631,7 +2976,9 @@ adds `TestCompat_Live_askUserQuestionRecipe` and
 `TestCompat_Live_exitPlanModeApproval` — plus, since 2026-09-23,
 `TestCompat_Live_exitPlanModeRows`, which drives the plan picker's index 1
 (approve) and index 2 (reject with typed feedback) from fresh spawns, so every
-pinned §7 row semantic is asserted, not just row 0 — under the same gate: each spawns a
+pinned §7 row semantic is asserted, not just row 0, and, since 2026-12-24,
+`TestCompat_Live_chatAboutThis` and `TestCompat_Live_flatPickers` (both
+described below) — under the same gate: each spawns a
 REAL claude (haiku) in a scratch tmux session, prompts it to raise the
 pinned dialog shape, waits for the picker, plays the answer through the real
 `DialogKeystrokes`/`AnswerDialog` path with production pacing, then reads
@@ -2649,33 +2996,52 @@ skipped run is not a pass**. (They watch the pane via `capture-pane` to know WHE
 up — that is the verification harness observing its own probe, not a
 production scrape; the recipes themselves stay blind.)
 
-**"Chat about this" row — first run live 2026-11-10 (issue #58): forms pass,
-flat pickers FAIL.** The 2.1.322 bump ran it on 2.1.284 and 2.1.322 with
-identical results. Both form subtests pass. On both binaries the row records a
-rejected `tool_result` whose text carries "The user wants to clarify these
-questions." as the user's feedback. The `single-select` and `multi-select`
-subtests time out with the picker still up and the cursor on row 1 (see the
-2.1.322 note). Until that is diagnosed, the flat-picker "Chat about this"
-recipe is **unverified and observed not to land**. The original description
-follows.
-`TestCompat_Live_chatAboutThisRow` (same gate, same file) drives the §7
-"Chat about this" recipe against real pickers, one subtest per shape: a
-single-select question, a multi-select question, a two-question form with
-the chat on its first question, and the same form with the second option
-picked on the first question and the chat on the second. It was **written
-but never run**, so its first run IS the live verification of the recipe.
-Per subtest it asserts that (1) the dialog **resolved** — a picker still
-pending means the walk landed on an option of a form, or on nothing; (2) it
-resolved through the dismissed summary — a `Results` outcome means the row
-index is off (fix `chatRowOps` and the §7 table); and (3) no backstop warning
-was emitted. It logs the `tool_result` line the row leaves behind and the
-pane ten seconds later — **record both in §7**: the transcript shape
-(including what it says about a form's earlier answers) and whether claude
-went on to ask what the operator wants to know. A lab instance may refuse to
-spawn a nested claude (PR #60's landing session did); run the sweep on a host
-where that is allowed.
+**Two rig rules since the 2.1.357 pin (2026-12-24).** (1) **Every spawn
+carries the production `--settings` file** (`Provider.Setup`, written into a
+per-test temp dir): the two dialog hooks and the env block that switches Code
+Mode off (§9). Without it a 2.1.357 session starts in Code Mode from the
+second session of a config dir and the suite would drive a session shape lab
+never spawns. (2) **The rig waits for the question text AND the picker footer
+("to navigate") before sending a key** (`waitQuestionPicker`). Every prompt in
+the file quotes the question, so the question text is on screen from the
+moment the prompt is submitted, long before the picker mounts; waiting on it
+alone let the first key go out early. The plan tests wait on a picker row
+label the prompt does not contain and were never exposed.
 
-**Running the suite from inside a lab instance (how the 2.1.284 and 2.1.322 bumps did it).**
+**"Chat about this" — `TestCompat_Live_chatAboutThis` (2026-12-24).** It
+replaces `TestCompat_Live_chatAboutThisRow`, which drove PR #60's walk onto
+the picker's own row; the row is gone since 2.1.339 and the action is one
+`Escape` (§7). Same gate, same file, one fresh spawn per shape: a
+single-select question, a multi-select question, the two-question form with
+the chat on its first question, and the same form with the second option
+given for the first question and the chat on the second. Per shape it asserts
+that (1) the transcript records a decline stamped
+`toolDenialKind:"user-rejected"`, (2) `ReadChat` renders the dialog
+`Dismissed` with no `Results` — on the last shape that also shows the earlier
+answer was not played — and (3) no backstop warning is emitted. It logs the
+pane ten seconds later, where claude is expected to be waiting at the
+composer.
+
+**The 2026-11-10 flat-picker failure is explained, not a recipe gap.** The
+2.1.322 bump recorded the old row test's `single-select` and `multi-select`
+subtests timing out on 2.1.284 and 2.1.322 with the cursor still on row 1,
+and suspected dropped keys. The cause was the rig's early wait (rule 2
+above) — the keys went out before the picker was up. (Why the two form
+subtests passed under the same early wait was not investigated.) With the
+wait fixed, all four shapes of the new test pass on 2.1.322 as well as
+2.1.357.
+
+**Flat pickers — `TestCompat_Live_flatPickers` (2026-12-24).** The two flat
+(single-question) recipes nothing else in the file reaches: the single-select
+free-text row (index 2, "Ferret" — type first, then `Enter`) and a
+multi-select answer that toggles one option and fills the free-text row
+(Onions + "no anchovies", committed on the Submit row). Each asserts the
+recorded `toolUseResult.answers` and the rendered `Outcome`. The second is the
+live pin for the 2.1.357 picker, which shows no review screen behind a single
+multi-select question (§7): **on 2.1.322 it is expected to fail**, because
+that picker still ends on the review screen and the new recipe stops there.
+
+**Running the suite from inside a lab instance (how the 2.1.284, 2.1.322 and 2.1.357 bumps did it).**
 The rig resolves everything off `$HOME`: it seeds trust into
 `$HOME/.claude.json` and reads transcripts under `$HOME/.claude/projects`,
 while a lab instance pins `CLAUDE_CONFIG_DIR=$HOME/.claude` (§3a) and keeps

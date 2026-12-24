@@ -25,6 +25,12 @@ package compat
 // claude leaves the scratch session's transcript under ~/.claude/projects.
 // Both are inert leftovers; the tmux sessions run on a private socket that is
 // killed on cleanup.
+//
+// Every spawn carries the production --settings file (Provider.Setup): the
+// two dialog hooks, spooling into a per-test temp dir, and the env block that
+// switches Code Mode off. Without it a 2.1.357 session starts in Code Mode
+// from the second session of a config dir, and the suite would be driving a
+// session shape lab never spawns (compat §9).
 
 import (
 	"context"
@@ -99,8 +105,16 @@ func newLiveRecipeRig(t *testing.T, name string, extraArgs ...string) *liveRecip
 		t.Fatalf("SeedTrust: %v", err)
 	}
 
+	// The production settings file, written where Setup says it lives (see the
+	// file comment). Zero opts: no dialog timeout, the AFK shape.
+	settings, settingsPath, settingsArgs := prov.Setup("live", t.TempDir(), provider.SetupOpts{})
+	if err := os.WriteFile(settingsPath, settings, 0o600); err != nil {
+		t.Fatalf("writing the settings file: %v", err)
+	}
+
 	rig := &liveRecipeRig{prov: prov, tm: tm, session: name, dir: dir, home: home}
-	argv := append([]string{claudeBin, "--model", "haiku"}, extraArgs...)
+	argv := append([]string{claudeBin, "--model", "haiku"}, settingsArgs...)
+	argv = append(argv, extraArgs...)
 	if err := tm.Start(context.Background(), name, dir, argv, nil); err != nil {
 		t.Fatalf("tmux start: %v", err)
 	}
@@ -154,9 +168,9 @@ func composerReady(pane string) bool {
 	return strings.Contains(pane, "? for shortcuts") || strings.Contains(pane, " mode on")
 }
 
-// waitPane polls capture-pane until it contains needle (see the NOTE in the
-// file comment: harness-only observation) and returns the pane content.
-func (r *liveRecipeRig) waitPane(t *testing.T, timeout time.Duration, needle string) string {
+// waitPane polls capture-pane until it contains EVERY needle (see the NOTE in
+// the file comment: harness-only observation) and returns the pane content.
+func (r *liveRecipeRig) waitPane(t *testing.T, timeout time.Duration, needles ...string) string {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
 	var last string
@@ -164,14 +178,29 @@ func (r *liveRecipeRig) waitPane(t *testing.T, timeout time.Duration, needle str
 		pane, err := r.tm.CapturePane(context.Background(), r.session)
 		if err == nil {
 			last = pane
-			if strings.Contains(pane, needle) {
+			if !slices.ContainsFunc(needles, func(n string) bool { return !strings.Contains(pane, n) }) {
 				return pane
 			}
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
-	t.Fatalf("pane never showed %q within %s; last pane:\n%s", needle, timeout, last)
+	t.Fatalf("pane never showed all of %q within %s; last pane:\n%s", needles, timeout, last)
 	return ""
+}
+
+// pickerFooter is the navigation hint every AskUserQuestion picker ends in
+// ("↑/↓ to navigate · …"), on 2.1.322 and 2.1.357 alike.
+const pickerFooter = "to navigate"
+
+// waitQuestionPicker waits until the picker for question is UP. The question
+// text alone is not enough: every prompt in this file quotes the question, so
+// it is on screen from the moment the prompt is submitted, long before the
+// picker mounts — keys sent then go to a composer that is busy, not to the
+// picker. That is what made the flat "Chat about this" subtests time out on
+// 2.1.284 and 2.1.322 (compat §7). The footer only renders with the picker.
+func (r *liveRecipeRig) waitQuestionPicker(t *testing.T, question string) string {
+	t.Helper()
+	return r.waitPane(t, 120*time.Second, question, pickerFooter)
 }
 
 // transcriptPath globs the newest transcript claude created for the scratch
@@ -256,7 +285,7 @@ func TestCompat_Live_askUserQuestionRecipe(t *testing.T) {
 
 	// Wait for the FIRST question's picker, then answer promptly — the picker
 	// self-resolves after 60s (compat §5 afkTimeout).
-	rig.waitPane(t, 120*time.Second, "Which color do you prefer?")
+	rig.waitQuestionPicker(t, "Which color do you prefer?")
 	dialog := provider.Dialog{
 		Kind: provider.DialogKindQuestion, Prompt: "2 questions", Answerable: true,
 		Questions: []provider.Question{
@@ -495,38 +524,91 @@ func TestCompat_Live_exitPlanModeRows(t *testing.T) {
 	}
 }
 
-// TestCompat_Live_chatAboutThisRow drives issue #58's "Chat about this"
-// recipe (compat §7 "Chat about this") through the production AnswerDialog
-// path with production pacing: a downward walk onto the picker's own trailing
-// "Chat about this" row and Enter — after the operator's earlier answers on a
-// multi-question form — and nothing else. The recipe was written from the §7
-// row models and has NOT been driven live yet, so this test's first green run
-// IS the live verification the compat entry is waiting on. Per shape it
-// asserts:
-//
-//	(1) the dialog RESOLVES — a picker still pending means the walk landed on
-//	    an option row of a form (the Enter answered that question and the
-//	    form moved on) or on nothing at all;
-//	(2) it resolves through the dismissed summary — a Results outcome means
-//	    the walk landed on an option and answered the question;
-//	(3) no backstop warning is emitted.
-//
-// It logs the tool_result line the row leaves behind — the transcript shape
-// §7 still has to pin, including what it says about the EARLIER answers of a
-// form — and the pane afterwards, which shows whether claude went on to ask
-// what the operator wants to know.
-func TestCompat_Live_chatAboutThisRow(t *testing.T) {
-	other := provider.DialogOption{Label: "Other", IsOther: true}
-	const formPrompt = `Call the AskUserQuestion tool right now, before any other reply or action, with exactly two questions. ` +
+// liveQuestionOther is the free-text row lab appends to every question's
+// options (chat_dialog), as the live dialogs below model it.
+var liveQuestionOther = provider.DialogOption{Label: "Other", IsOther: true}
+
+// Prompts that make haiku raise the pinned flat pickers and the two-question
+// form — the same shapes across the live tests that drive them.
+const (
+	livePetPrompt = `Call the AskUserQuestion tool right now, before any other reply or action, with exactly one question: ` +
+		`header "Pet", question "Favorite pet?", multiSelect false, options: {label "Dog", description "loyal"}, {label "Cat", description "aloof"}. ` +
+		`Use exactly these strings.`
+	liveToppingsPrompt = `Call the AskUserQuestion tool right now, before any other reply or action, with exactly one question: ` +
+		`header "Toppings", question "Which toppings?", multiSelect true, options: {label "Olives", description "salty"}, {label "Onions", description "sharp"}. ` +
+		`Use exactly these strings.`
+	liveFormPrompt = `Call the AskUserQuestion tool right now, before any other reply or action, with exactly two questions. ` +
 		`Question 1: header "Color", question "Which color do you prefer?", multiSelect false, options: {label "Red", description "warm"}, {label "Blue", description "cool"}. ` +
 		`Question 2: header "Fruits", question "Which fruits do you like?", multiSelect true, options: {label "Apple", description "crisp"}, {label "Banana", description "soft"}, {label "Cherry", description "tart"}. ` +
 		`Use exactly these strings.`
-	form := provider.Dialog{Kind: provider.DialogKindQuestion, Prompt: "2 questions", Answerable: true,
+)
+
+func livePetDialog() provider.Dialog {
+	return provider.Dialog{Kind: provider.DialogKindQuestion, Prompt: "Favorite pet?", Answerable: true,
+		Options: []provider.DialogOption{{Label: "Dog"}, {Label: "Cat"}, liveQuestionOther}}
+}
+
+func liveToppingsDialog() provider.Dialog {
+	return provider.Dialog{Kind: provider.DialogKindQuestion, Prompt: "Which toppings?", Answerable: true, Multi: true,
+		Options: []provider.DialogOption{{Label: "Olives"}, {Label: "Onions"}, liveQuestionOther}}
+}
+
+func liveFormDialog() provider.Dialog {
+	return provider.Dialog{Kind: provider.DialogKindQuestion, Prompt: "2 questions", Answerable: true,
 		Questions: []provider.Question{
-			{Header: "Color", Text: "Which color do you prefer?", Options: []provider.DialogOption{{Label: "Red"}, {Label: "Blue"}, other}},
+			{Header: "Color", Text: "Which color do you prefer?", Options: []provider.DialogOption{{Label: "Red"}, {Label: "Blue"}, liveQuestionOther}},
 			{Header: "Fruits", Text: "Which fruits do you like?", MultiSelect: true, Options: []provider.DialogOption{
-				{Label: "Apple"}, {Label: "Banana"}, {Label: "Cherry"}, other}},
+				{Label: "Apple"}, {Label: "Banana"}, {Label: "Cherry"}, liveQuestionOther}},
 		}}
+}
+
+// questionOutcome polls the production read until the question dialog shows
+// up RESOLVED and returns its Outcome. Any backstop warning in the chat fails
+// the test: the recorded result did not match the answer lab meant to give.
+func (r *liveRecipeRig) questionOutcome(t *testing.T, timeout time.Duration) provider.DialogOutcome {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		chat, err := r.prov.ReadChat(provider.ReadSpec{TranscriptPath: r.transcriptPath(t)})
+		if err != nil {
+			t.Fatalf("ReadChat: %v", err)
+		}
+		var outcome *provider.DialogOutcome
+		for _, m := range chat.Messages {
+			if m.Kind == provider.MessageDialog && m.Dialog != nil && m.Dialog.Kind == provider.DialogKindQuestion && m.Dialog.Outcome != nil {
+				outcome = m.Dialog.Outcome
+			}
+			if m.Kind == provider.MessageLifecycle && m.Error && strings.HasPrefix(m.Text, "Dialog answer may not have landed") {
+				t.Errorf("the answer emitted a backstop warning: %q", m.Text)
+			}
+		}
+		if outcome != nil {
+			return *outcome
+		}
+		if time.Now().After(deadline) {
+			pane, _ := r.tm.CapturePane(context.Background(), r.session)
+			t.Fatalf("the dialog never resolved within %s; pane:\n%s", timeout, pane)
+		}
+		time.Sleep(time.Second)
+	}
+}
+
+// TestCompat_Live_chatAboutThis drives issue #58's "Chat about this" action
+// (compat §7 "Chat about this") through the production AnswerDialog path: ONE
+// Escape, on each of the four shapes the dock can send it from — a
+// single-select question, a multi-select question, a two-question form with
+// the chat on its first question, and the same form with an answer given to
+// the first question and the chat on the second. Per shape it asserts:
+//
+//	(1) the dialog RESOLVES as a decline — the transcript records the
+//	    rejected tool_result stamped toolDenialKind "user-rejected";
+//	(2) the production read renders it Dismissed, never a Results outcome
+//	    (on the last shape that also shows the earlier answer was NOT played);
+//	(3) no backstop warning is emitted.
+//
+// It logs the pane afterwards: claude is expected to stop and wait for the
+// operator rather than carry on.
+func TestCompat_Live_chatAboutThis(t *testing.T) {
 	shapes := []struct {
 		name   string
 		prompt string
@@ -534,38 +616,16 @@ func TestCompat_Live_chatAboutThisRow(t *testing.T) {
 		dialog provider.Dialog
 		answer provider.DialogAnswer
 	}{
-		{
-			name: "single-select",
-			prompt: `Call the AskUserQuestion tool right now, before any other reply or action, with exactly one question: ` +
-				`header "Pet", question "Favorite pet?", multiSelect false, options: {label "Dog", description "loyal"}, {label "Cat", description "aloof"}. ` +
-				`Use exactly these strings.`,
-			needle: "Favorite pet?",
-			dialog: provider.Dialog{Kind: provider.DialogKindQuestion, Prompt: "Favorite pet?", Answerable: true,
-				Options: []provider.DialogOption{{Label: "Dog"}, {Label: "Cat"}, other}},
-			answer: provider.DialogAnswer{Chat: true},
-		},
-		{
-			name: "multi-select",
-			prompt: `Call the AskUserQuestion tool right now, before any other reply or action, with exactly one question: ` +
-				`header "Toppings", question "Which toppings?", multiSelect true, options: {label "Olives", description "salty"}, {label "Onions", description "sharp"}. ` +
-				`Use exactly these strings.`,
-			needle: "Which toppings?",
-			dialog: provider.Dialog{Kind: provider.DialogKindQuestion, Prompt: "Which toppings?", Answerable: true, Multi: true,
-				Options: []provider.DialogOption{{Label: "Olives"}, {Label: "Onions"}, other}},
-			answer: provider.DialogAnswer{Chat: true},
-		},
-		{
-			name:   "form-chat-on-first-question",
-			prompt: formPrompt, needle: "Which color do you prefer?", dialog: form,
-			answer: provider.DialogAnswer{Answers: []provider.QuestionAnswer{{Chat: true}}},
-		},
-		{
-			// The maintainer's example: second option on the first question,
-			// chat about the second.
-			name:   "form-answer-then-chat-on-second-question",
-			prompt: formPrompt, needle: "Which color do you prefer?", dialog: form,
-			answer: provider.DialogAnswer{Answers: []provider.QuestionAnswer{{Index: 1}, {Chat: true}}},
-		},
+		{name: "single-select", prompt: livePetPrompt, needle: "Favorite pet?",
+			dialog: livePetDialog(), answer: provider.DialogAnswer{Chat: true}},
+		{name: "multi-select", prompt: liveToppingsPrompt, needle: "Which toppings?",
+			dialog: liveToppingsDialog(), answer: provider.DialogAnswer{Chat: true}},
+		{name: "form-chat-on-first-question", prompt: liveFormPrompt, needle: "Which color do you prefer?",
+			dialog: liveFormDialog(), answer: provider.DialogAnswer{Answers: []provider.QuestionAnswer{{Chat: true}}}},
+		// The maintainer's example: second option on the first question, chat
+		// about the second. The Blue pick is validated and never played.
+		{name: "form-answer-then-chat-on-second-question", prompt: liveFormPrompt, needle: "Which color do you prefer?",
+			dialog: liveFormDialog(), answer: provider.DialogAnswer{Answers: []provider.QuestionAnswer{{Index: 1}, {Chat: true}}}},
 	}
 	for _, shape := range shapes {
 		t.Run(shape.name, func(t *testing.T) {
@@ -573,55 +633,126 @@ func TestCompat_Live_chatAboutThisRow(t *testing.T) {
 			if err := rig.prov.Reply(context.Background(), rig.session, shape.prompt); err != nil {
 				t.Fatalf("Reply: %v", err)
 			}
-			rig.waitPane(t, 120*time.Second, shape.needle)
+			rig.waitQuestionPicker(t, shape.needle)
 
 			if err := rig.prov.AnswerDialog(context.Background(), rig.session, shape.dialog, shape.answer); err != nil {
 				t.Fatalf("AnswerDialog(chat): %v", err)
 			}
 
-			// Poll the production read until the dialog shows up RESOLVED,
-			// then check how it resolved and renders.
+			// (1) The recorded ground truth: a decline, stamped user-rejected.
+			path := rig.transcriptPath(t)
 			deadline := time.Now().Add(90 * time.Second)
-			for {
-				path := rig.transcriptPath(t)
-				chat, err := rig.prov.ReadChat(provider.ReadSpec{TranscriptPath: path})
-				if err != nil {
-					t.Fatalf("ReadChat: %v", err)
-				}
-				var outcome *provider.DialogOutcome
-				for _, m := range chat.Messages {
-					if m.Kind == provider.MessageDialog && m.Dialog != nil && m.Dialog.Kind == provider.DialogKindQuestion && m.Dialog.Outcome != nil {
-						outcome = m.Dialog.Outcome
-					}
-					if m.Kind == provider.MessageLifecycle && m.Error && strings.HasPrefix(m.Text, "Dialog answer may not have landed") {
-						t.Errorf("the row selection emitted a backstop warning: %q", m.Text)
-					}
-				}
-				if outcome != nil {
-					if !outcome.Dismissed {
-						t.Errorf("dialog outcome = %+v; want the dismissed summary — a Results outcome means the walk picked an option", outcome)
-					}
-					// The shape the row records is the pin this run captures
-					// (compat §7): log every tool_result line for the notes.
-					if b, err := os.ReadFile(path); err == nil {
-						for _, line := range strings.Split(string(b), "\n") {
-							if strings.Contains(line, `"tool_result"`) {
-								t.Logf("recorded tool_result line: %s", line)
-							}
+			rejected := false
+			for !rejected {
+				if b, err := os.ReadFile(path); err == nil {
+					for _, line := range strings.Split(string(b), "\n") {
+						var item struct {
+							Type           string          `json:"type"`
+							ToolUseResult  json.RawMessage `json:"toolUseResult"`
+							ToolDenialKind string          `json:"toolDenialKind"`
+						}
+						if json.Unmarshal([]byte(line), &item) != nil || item.Type != "user" || item.ToolDenialKind == "" {
+							continue
+						}
+						t.Logf("recorded denial: kind=%q toolUseResult=%s", item.ToolDenialKind, item.ToolUseResult)
+						if item.ToolDenialKind == "user-rejected" {
+							rejected = true
 						}
 					}
-					// Give claude a moment, then record what it did next —
-					// the expectation is that it asks what to clarify.
-					time.Sleep(10 * time.Second)
-					pane, _ := rig.tm.CapturePane(context.Background(), rig.session)
-					t.Logf("pane after the row was chosen:\n%s", pane)
-					return
+				}
+				if rejected {
+					break
 				}
 				if time.Now().After(deadline) {
 					pane, _ := rig.tm.CapturePane(context.Background(), rig.session)
-					t.Fatalf("the dialog never resolved within 90s — the walk did not land on \"Chat about this\"; pane:\n%s", pane)
+					t.Fatalf("no user-rejected denial landed in %s within 90s — the Escape did not decline the dialog; pane:\n%s", path, pane)
 				}
 				time.Sleep(time.Second)
+			}
+
+			// (2) + (3) The production read: Dismissed, no backstop warning.
+			outcome := rig.questionOutcome(t, 30*time.Second)
+			if !outcome.Dismissed || len(outcome.Results) != 0 {
+				t.Errorf("dialog outcome = %+v; want the bare dismissed summary — Results mean an answer was recorded", outcome)
+			}
+
+			// Give claude a moment, then record what it did next — the
+			// expectation is that it stopped and waits at the composer.
+			time.Sleep(10 * time.Second)
+			pane, _ := rig.tm.CapturePane(context.Background(), rig.session)
+			t.Logf("pane after the decline:\n%s", pane)
+		})
+	}
+}
+
+// TestCompat_Live_flatPickers drives the two flat (single-question) picker
+// recipes nothing else in this file reaches: the single-select free-text row
+// (type first, then Enter) and a multi-select answer that toggles an option
+// AND fills the free-text row, committed on the Submit row. The second is the
+// pin that moved with 2.1.357: a single multi-select question has no review
+// screen any more, so the recipe ends on the Submit-row Enter. On 2.1.322 that
+// subtest is expected to FAIL — its picker still shows the review screen and
+// the dialog stays open behind it.
+func TestCompat_Live_flatPickers(t *testing.T) {
+	cases := []struct {
+		name   string
+		prompt string
+		needle string
+		dialog provider.Dialog
+		answer provider.DialogAnswer
+		// The recorded answer (compared as a ", "-segment set — the TUI records
+		// multi-select segments in its own order) and the rendered result.
+		wantRecorded string
+		wantResult   provider.QuestionResult
+	}{
+		{
+			name: "single-select-free-text", prompt: livePetPrompt, needle: "Favorite pet?",
+			dialog: livePetDialog(), answer: provider.DialogAnswer{Index: 2, OtherText: "Ferret"},
+			wantRecorded: "Ferret",
+			wantResult:   provider.QuestionResult{Question: "Favorite pet?", OtherText: "Ferret"},
+		},
+		{
+			name: "multi-select-toggle-and-free-text", prompt: liveToppingsPrompt, needle: "Which toppings?",
+			dialog: liveToppingsDialog(), answer: provider.DialogAnswer{Selected: []int{1}, OtherText: "no anchovies"},
+			wantRecorded: "Onions, no anchovies",
+			wantResult:   provider.QuestionResult{Question: "Which toppings?", Chosen: []string{"Onions"}, OtherText: "no anchovies"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rig := newLiveRecipeRig(t, "lab-compat-live-flat-"+tc.name)
+			if err := rig.prov.Reply(context.Background(), rig.session, tc.prompt); err != nil {
+				t.Fatalf("Reply: %v", err)
+			}
+			rig.waitQuestionPicker(t, tc.needle)
+			if err := rig.prov.AnswerDialog(context.Background(), rig.session, tc.dialog, tc.answer); err != nil {
+				t.Fatalf("AnswerDialog: %v", err)
+			}
+
+			raw := rig.waitRecordedResult(t, 90*time.Second, func(raw json.RawMessage) bool {
+				var rec struct {
+					Answers map[string]string `json:"answers"`
+				}
+				return json.Unmarshal(raw, &rec) == nil && len(rec.Answers) > 0
+			})
+			var rec struct {
+				Answers map[string]string `json:"answers"`
+			}
+			if err := json.Unmarshal(raw, &rec); err != nil {
+				t.Fatalf("toolUseResult did not decode: %v\n%s", err, raw)
+			}
+			if got := sortedLabels(rec.Answers[tc.needle]); got != sortedLabels(tc.wantRecorded) {
+				t.Errorf("recorded answer (sorted) = %q; want %q (full: %v)", got, sortedLabels(tc.wantRecorded), rec.Answers)
+			}
+
+			outcome := rig.questionOutcome(t, 30*time.Second)
+			if outcome.Dismissed || len(outcome.Results) != 1 {
+				t.Fatalf("dialog outcome = %+v; want one recorded result", outcome)
+			}
+			got := outcome.Results[0]
+			if got.Question != tc.wantResult.Question || got.OtherText != tc.wantResult.OtherText ||
+				!slices.Equal(got.Chosen, tc.wantResult.Chosen) {
+				t.Errorf("rendered result = %+v; want %+v", got, tc.wantResult)
 			}
 		})
 	}

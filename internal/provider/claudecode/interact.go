@@ -8,8 +8,9 @@ package claudecode
 // AnswerDialog just plays the sequence through the runner (and records the
 // intended answer for the post-resolve verification backstop, dialogintent.go).
 // "Chat about this" (issue #58, §7) is one more answer shape of the same
-// recipes: the operator's earlier answers, then a walk onto the picker's own
-// trailing "Chat about this" row on the question they chose it on (chatRowOps).
+// recipes: a single Escape, which declines the whole dialog (chatOps). The
+// picker's own "Chat about this" row, which the action used to walk onto, was
+// removed upstream in 2.1.339.
 
 import (
 	"context"
@@ -101,9 +102,10 @@ func (p *Provider) Interrupt(ctx context.Context, sessionName string) error {
 // unknown state, which is exactly when the backstop warning earns its keep.
 //
 // "Chat about this" (issue #58) is not a separate path: DialogKeystrokes
-// builds it like any answer, it is paced like any answer, and its intent is
-// recorded like any answer (intentFor: the dialog must resolve with no answer
-// recorded for the question the operator chose to chat about).
+// builds it like any answer (one Escape — chatOps), it waits out the same
+// pre-first-key settle, and its intent is recorded like any answer (intentFor:
+// the dialog must resolve with no answer recorded for the question the
+// operator chose to chat about).
 func (p *Provider) AnswerDialog(ctx context.Context, sessionName string, dialog provider.Dialog, answer provider.DialogAnswer) error {
 	ops, err := DialogKeystrokes(dialog, answer)
 	if err != nil {
@@ -164,18 +166,18 @@ func (p *Provider) AnswerDialog(ctx context.Context, sessionName string, dialog 
 //   - flat multi-select question: [Down/Space walk toggling each selected
 //     row][optional: Down-walk onto the free-text row, PasteText — the paste
 //     fills the row AND checks it (live 2026-07-09)][Down onto the Submit
-//     row][Enter], then the review screen [Enter] (Enter on an option row
-//     toggles, it never commits; the ✔ Submit tab model adds a review screen
-//     even for a single multi-select question).
+//     row][Enter] (Enter on an option row toggles, it never commits). That
+//     Enter resolves the dialog: since 2.1.357 a single multi-select question
+//     has NO review screen (through 2.1.322 it had one, and the recipe ended
+//     on a second Enter — live 2026-12-24, compat §7).
 //   - multi-question form: the per-question recipes concatenated in question
 //     order (committing a question auto-advances the form; no transition keys),
 //     then the review screen [Enter].
-//   - plan approval: [Down×idx][Enter] over the four pinned rows; row 3
+//   - plan approval: [Down×idx][Enter] over the three pinned rows; row 2
 //     (IsOther) takes the type-first feedback path like Other.
-//   - "Chat about this" (issue #58): [Down × chat row][Enter] on the question
-//     the operator chose it on — after the recipes of the questions answered
-//     before it, and with NO review step and no text: choosing the row ends
-//     the form (chatRowOps; NOT yet driven live — compat §7).
+//   - "Chat about this" (issue #58): [Escape], on every question shape and
+//     whichever question of a form it was chosen on (chatOps; live
+//     2026-12-24 on 2.1.357 — compat §7).
 //
 // Answer encoding (issue #51 decision 3, per-question strictness): a
 // multi-question dialog requires exactly len(Questions) positional Answers —
@@ -189,8 +191,9 @@ func (p *Provider) AnswerDialog(ctx context.Context, sessionName string, dialog 
 // "Chat about this" is DialogAnswer.Chat on a flat dialog (or its single
 // Answers element with Chat set); on a multi-question dialog it is the LAST
 // Answers element, preceded by exactly the answers to the questions before it
-// — so there Answers may be shorter than Questions. A Chat entry carries no
-// other field, and only a question dialog accepts one.
+// — so there Answers may be shorter than Questions. Those earlier answers are
+// validated like any answer but never played (chatOps). A Chat entry carries
+// no other field, and only a question dialog accepts one.
 // Violations return the provider sentinels so the API's 400/409 mapping stays
 // meaningful — a misencoded answer must fail at the door, never play misplaced
 // keystrokes.
@@ -217,11 +220,11 @@ func DialogKeystrokes(d provider.Dialog, answer provider.DialogAnswer) ([]KeyOp,
 	}
 	if answer.Chat {
 		if d.Kind != provider.DialogKindQuestion {
-			// The plan picker has no "Chat about this" row, and the UI never
-			// offers the action there.
+			// The UI never offers the action on a plan review, and there an
+			// Escape would reject the plan.
 			return nil, fmt.Errorf("%w: only a question dialog offers \"Chat about this\" (dialog kind %q)", ErrDialogNotAnswerable, d.Kind)
 		}
-		return chatRowOps(d.Options, d.Multi, qa)
+		return chatOps(qa)
 	}
 	if d.Kind == provider.DialogKindPlan {
 		// The plan picker has no ✔ Submit tab and no review screen: Enter on the
@@ -229,13 +232,10 @@ func DialogKeystrokes(d provider.Dialog, answer provider.DialogAnswer) ([]KeyOp,
 		return singleSelectOps(d.Options, answer.Index, answer.OtherText)
 	}
 	if d.Multi {
-		ops, err := multiSelectOps(d.Options, answer.Selected, answer.OtherText)
-		if err != nil {
-			return nil, err
-		}
-		// A single multiSelect question still carries the ✔ Submit tab, so the
-		// form ends on the review screen (live 2026-07-08) — commit it.
-		return append(ops, reviewOps()...), nil
+		// No review screen behind a single multiSelect question since 2.1.357:
+		// the Submit-row Enter resolves the dialog (live 2026-12-24, compat §7).
+		// Only a multi-question form still ends on one.
+		return multiSelectOps(d.Options, answer.Selected, answer.OtherText)
 	}
 	return singleSelectOps(d.Options, answer.Index, answer.OtherText)
 }
@@ -248,13 +248,13 @@ func DialogKeystrokes(d provider.Dialog, answer provider.DialogAnswer) ([]KeyOp,
 // DialogKeystrokes); the whole form is validated before any key plays.
 //
 // "Chat about this" (issue #58): the operator answered questions 0..k−1 and
-// chose the row on question k. The recipe is then exactly that path — the
-// first k per-question recipes, each auto-advancing, then the walk onto
-// question k's "Chat about this" row — and it STOPS there: no later question,
-// no review screen. Entering the earlier answers is the point, not an
-// optimisation: it is how the picker is on question k when the row is chosen,
-// so the agent learns which question the operator wants to talk about and
-// what they already decided.
+// chose the action on question k. The earlier answers are validated exactly
+// as if they were going to be played — a misencoded payload still fails at
+// the door — and then DISCARDED: the recipe is the one Escape of chatOps,
+// which declines the whole form from whichever question is showing, so
+// nothing the operator picked on the way reaches the agent (maintainer
+// decision with the 2.1.357 pin, reversing PR #60's "enter the earlier
+// answers first").
 func multiQuestionKeystrokes(d provider.Dialog, answer provider.DialogAnswer) ([]KeyOp, error) {
 	if answer.Chat {
 		return nil, fmt.Errorf("%w: on a multi-question dialog chat is set on the answers entry of the question it was chosen on", ErrInvalidReply)
@@ -284,7 +284,8 @@ func multiQuestionKeystrokes(d provider.Dialog, answer provider.DialogAnswer) ([
 		ops = append(ops, qops...)
 	}
 	if chatAt >= 0 {
-		return ops, nil // choosing the row ends the form: no review screen
+		// Every entry validated above; only the chat entry's own ops play.
+		return chatOps(answer.Answers[chatAt])
 	}
 	return append(ops, reviewOps()...), nil
 }
@@ -297,7 +298,7 @@ func multiQuestionKeystrokes(d provider.Dialog, answer provider.DialogAnswer) ([
 // and 4xx at the door beats a warning after the fact.
 func questionOps(q provider.Question, a provider.QuestionAnswer) ([]KeyOp, error) {
 	if a.Chat {
-		return chatRowOps(q.Options, q.MultiSelect, a)
+		return chatOps(a)
 	}
 	if q.MultiSelect {
 		return multiSelectOps(q.Options, a.Selected, a.OtherText)
@@ -308,43 +309,36 @@ func questionOps(q provider.Question, a provider.QuestionAnswer) ([]KeyOp, error
 	return singleSelectOps(q.Options, a.Index, a.OtherText)
 }
 
-// chatRowOps is the "Chat about this" recipe for ONE question picker (issue
-// #58, compat §7 "Chat about this"): from the top-of-picker start, walk down
-// onto the picker's own trailing "Chat about this" row and select it.
+// chatOps is the "Chat about this" recipe (issue #58, compat §7 "Chat about
+// this"): ONE Escape, whatever the question shape.
 //
-//	[Down × row] [Enter]
+//	[Escape]
 //
-// That is all of it. No Escape, no settle, no text: selecting the row is the
-// whole action — claude then asks the operator what they want to know, and
-// the operator answers with an ordinary reply once the dialog is gone.
+// Escape declines the whole dialog — the transcript records a rejected
+// tool_result stamped toolDenialKind "user-rejected" — and claude then stops
+// and waits for the operator, who says what they wanted to talk about with an
+// ordinary reply (live 2026-12-24 on 2.1.357: single-select, multi-select and
+// both form positions).
 //
-// Every question picker ends in the row — each question of a form has its
-// own — and it is the LAST navigation stop (compat §7 row models):
+// History: the picker used to end in its own "Chat about this" row and PR #60
+// made the action a walk onto it. Upstream removed the row in 2.1.339, so
+// there is nothing left to walk onto; the maintainer chose the Escape (the
+// recipe PR #60 had replaced) over dropping the action.
 //
-//   - single-select: the modeled rows (options + the free-text row), then
-//     "Chat about this" — row = len(modeled rows);
-//   - multi-select: the modeled rows, the unnumbered Submit row, then "Chat
-//     about this" — row = len(modeled rows) + 1.
-//
-// NOT YET DRIVEN LIVE: the index is taken from those row models (the divider
-// above the row is assumed not to be a stop). The backstop (intentFor) flags
-// the harmful miss — a walk that lands on an option and answers the question.
+// HAZARD: Escape is also the interrupt key (Interrupt, compat §8). It declines
+// a dialog only while the picker is up. If the dialog is already gone when the
+// key lands — answered in the TUI, or auto-dismissed by the unattended
+// timeout — the same key interrupts whatever turn is running instead. Lab
+// sends it only against a dialog it currently reads as pending, which narrows
+// that window but cannot close it: the recipe is blind.
 //
 // A Chat answer carries nothing else: an option choice alongside it is
 // ErrInvalidReply, never half-played.
-func chatRowOps(opts []provider.DialogOption, multi bool, a provider.QuestionAnswer) ([]KeyOp, error) {
+func chatOps(a provider.QuestionAnswer) ([]KeyOp, error) {
 	if a.Index != 0 || len(a.Selected) > 0 || a.OtherText != "" {
 		return nil, fmt.Errorf("%w: chat cannot be combined with an answer (index, selected, other_text)", ErrInvalidReply)
 	}
-	rows := len(opts)
-	if rows == 0 {
-		return nil, ErrDialogNotAnswerable
-	}
-	row := rows
-	if multi {
-		row = rows + 1 // past the Submit row
-	}
-	return append(downOps(row), KeyOp{Named: []string{"Enter"}}), nil
+	return []KeyOp{{Named: []string{"Escape"}}}, nil
 }
 
 // singleSelectOps is the one single-select picker recipe, shared by flat
@@ -442,12 +436,13 @@ func multiSelectOps(opts []provider.DialogOption, sel []int, otherText string) (
 	return append(ops, KeyOp{Named: []string{"Enter"}}), nil // commit
 }
 
-// reviewOps commits the "Review your answers" screen that ends every form
-// carrying the ✔ Submit tab — a multi-question form, or a single-question
-// multiSelect (live 2026-07-08; the all-single-select multi-question case is
-// derived from the tab model rather than separately driven — compat §7 — and
-// the verification backstop covers drift). Two rows ("Submit answers",
-// "Cancel"), cursor DEFAULTS to "Submit answers" (row 0): a bare Enter submits.
+// reviewOps commits the "Review your answers" screen that ends a
+// multi-question form (live 2026-07-08; the all-single-select multi-question
+// case is derived from the tab model rather than separately driven — compat
+// §7 — and the verification backstop covers drift). A single-question
+// multiSelect ended on it too through 2.1.322 and no longer does on 2.1.357.
+// Two rows ("Submit answers", "Cancel"), cursor DEFAULTS to "Submit answers"
+// (row 0): a bare Enter submits.
 //
 // LIVE BUG FIX (2026-07-08, 2.1.198): the first cut of this recipe sent
 // [Up][Enter] to "normalise" to the top — but Up WRAPS from "Submit answers"

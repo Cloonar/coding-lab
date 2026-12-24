@@ -316,6 +316,13 @@ func foldTranscript(sc *bufio.Scanner, intents *intentRegistry) (provider.Chat, 
 	// means answered; the recorded resolution feeds the answered dialog's
 	// Outcome at emission time (issue #56 decision 3). A dialog tool with no
 	// entry is a pending dialog.
+	//
+	// Only a `user` event is that carrier. An "api-request-blob" record echoes
+	// the request's messages, tool_result blocks included, but WITHOUT the
+	// top-level toolUseResult/toolDenialKind; on 2.1.357 the echo can follow
+	// the real user event, and taking it would overwrite the recorded
+	// resolution with an empty one — a plan approval or rejection then renders
+	// as Dismissed (compat §5, live 2026-12-24).
 	var lines [][]byte
 	resolutions := map[string]resolvedTool{}
 	for sc.Scan() {
@@ -323,6 +330,9 @@ func foldTranscript(sc *bufio.Scanner, intents *intentRegistry) (provider.Chat, 
 		lines = append(lines, b)
 		var it tItem
 		if json.Unmarshal(b, &it) != nil || it.Message == nil {
+			continue
+		}
+		if it.Type != "user" {
 			continue
 		}
 		for _, blk := range it.Message.blocks() {

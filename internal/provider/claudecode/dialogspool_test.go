@@ -61,14 +61,19 @@ func TestSetup_shapeAndArgs(t *testing.T) {
 		t.Errorf("args = %v; want [--settings %s]", args, settingsPath)
 	}
 
-	// Zero opts → NO env block at all: an AFK run's settings file must stay
-	// byte-identical to the pre-#124 hooks-only payload.
+	// Zero opts → the env block carries the Code Mode switch and nothing else
+	// (2.1.357 starts sessions in Code Mode unasked — compat §9): no dialog
+	// timeout, so an AFK run keeps the CLI's own 60s default.
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(settings, &raw); err != nil {
 		t.Fatalf("settings not valid JSON: %v", err)
 	}
-	if _, ok := raw["env"]; ok {
-		t.Errorf(`settings for zero opts carry an "env" key: %s`, settings)
+	var env map[string]string
+	if err := json.Unmarshal(raw["env"], &env); err != nil {
+		t.Fatalf(`no valid "env" block in %s: %v`, settings, err)
+	}
+	if len(env) != 1 || env["CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"] != "0" {
+		t.Errorf(`env = %v; want exactly {"CLAUDE_CODE_EXPERIMENTAL_CODE_MODE":"0"}`, env)
 	}
 
 	var s hookSettings
@@ -110,8 +115,9 @@ func TestSetup_shapeAndArgs(t *testing.T) {
 // A DialogTimeout in the opts (issue #124) rides the settings env block as
 // CLAUDE_AFK_TIMEOUT_MS in milliseconds (compat §11), clamped to the JS
 // setTimeout hazard ceiling 2^31−1 — a larger delay would fire IMMEDIATELY,
-// re-enabling the instant auto-dismiss the knob exists to defeat. The hooks
-// block must be byte-identical to the zero-opts payload either way.
+// re-enabling the instant auto-dismiss the knob exists to defeat. It joins the
+// Code Mode switch in the same map rather than replacing it. The hooks block
+// must be byte-identical to the zero-opts payload either way.
 func TestSetup_dialogTimeoutEnvBlock(t *testing.T) {
 	p := spoolTestProvider(t)
 	dir := t.TempDir()
@@ -139,8 +145,8 @@ func TestSetup_dialogTimeoutEnvBlock(t *testing.T) {
 			if err := json.Unmarshal(raw["env"], &env); err != nil {
 				t.Fatalf(`no valid "env" block in %s: %v`, settings, err)
 			}
-			if len(env) != 1 || env["CLAUDE_AFK_TIMEOUT_MS"] != tc.wantMs {
-				t.Errorf(`env = %v; want exactly {"CLAUDE_AFK_TIMEOUT_MS":%q}`, env, tc.wantMs)
+			if len(env) != 2 || env["CLAUDE_AFK_TIMEOUT_MS"] != tc.wantMs || env["CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"] != "0" {
+				t.Errorf(`env = %v; want exactly {"CLAUDE_AFK_TIMEOUT_MS":%q, "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE":"0"}`, env, tc.wantMs)
 			}
 			// The hooks block is untouched by the knob.
 			if string(raw["hooks"]) != string(base["hooks"]) {

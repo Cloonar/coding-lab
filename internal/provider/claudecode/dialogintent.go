@@ -64,13 +64,13 @@ type dialogIntent struct {
 	answers map[string]string
 
 	// chat (question kind) marks a "Chat about this" intent (issue #58): lab
-	// walked onto the picker's own trailing row on one question, so the
-	// dialog must resolve with NO answer recorded for that question or any
-	// after it. unanswered holds those question texts (the keys
+	// declined the dialog with one Escape (chatOps), so it must resolve with
+	// NO answer recorded for the question the operator chose the action on
+	// or any after it. unanswered holds those question texts (the keys
 	// toolUseResult.answers would record them under); answers stays empty —
-	// the answers lab entered for the EARLIER questions are not verified,
-	// because what the row records about them has not been captured
-	// (compat §7).
+	// the operator's answers to the EARLIER questions of a form are
+	// validated but never played (compat §7), so there is nothing recorded
+	// to verify them against.
 	chat       bool
 	unanswered []string
 
@@ -411,15 +411,14 @@ func mismatch(in dialogIntent, res resolvedTool) string {
 	return ""
 }
 
-// chatMismatch verifies a "Chat about this" intent (issue #58): the picker's
-// own trailing row was meant to be selected on one question, so the only
-// wrong outcome is a recorded ANSWER to that question or a later one — the
-// blind walk landed on an option row and the Enter picked it. Everything else
-// is a match: a denial (string result or the user-rejected stamp), an absent
-// or unreadable result (whatever shape the row records, lab cannot and need
-// not judge it), answers recorded only for the EARLIER questions (the
-// operator did answer those), and the answers:{} the 60s timeout leaves when
-// it wins the race against lab's keys.
+// chatMismatch verifies a "Chat about this" intent (issue #58): the dialog
+// was meant to be declined on one question, so the only wrong outcome is a
+// recorded ANSWER to that question or a later one — something other than
+// lab's Escape resolved the picker. Everything else is a match: a denial
+// (string result or the user-rejected stamp — what the Escape records, live
+// 2026-12-24 on 2.1.357), an absent or unreadable result (lab cannot and need
+// not judge it), answers recorded only for the EARLIER questions, and the
+// answers:{} the 60s timeout leaves when it wins the race against lab's key.
 func chatMismatch(prefix string, in dialogIntent, isDenial bool, res resolvedTool) string {
 	if isDenial {
 		return ""
