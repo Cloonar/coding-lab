@@ -1068,6 +1068,71 @@ func TestParseTranscript_answeredDialogOutcomes(t *testing.T) {
 	}
 }
 
+// An "api-request-blob" record echoes a request's messages — tool_result
+// blocks included — with no top-level toolUseResult / toolDenialKind (live
+// 2.1.357: its keys are type, hash, sessionId, message). It is not the event
+// that resolves a dialog, and it can sit on EITHER side of the real user
+// event: once it followed, the first pass took its empty resolution and a plan
+// approval or rejection rendered as Dismissed. The outcome must come from the
+// user event in both orders.
+func TestParseTranscript_requestBlobEchoNeverResolvesADialog(t *testing.T) {
+	const echo = `{"type":"api-request-blob","hash":"1d4e0061","sessionId":"s1","message":{"role":"user","content":[{"type":"tool_result","content":"resolved","tool_use_id":"d1"}]}}`
+	const feedbackDenial = `"Error: The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). To tell you how to proceed, the user said:\nAdd tests first"`
+	cases := map[string]struct {
+		use, resolution string
+		want            provider.DialogOutcome
+	}{
+		"plan approved": {
+			planUseLine,
+			resolutionLine(`{"plan":"# The plan\n\n- do the thing","isAgent":false,"filePath":"/tmp/p.md","planWasEdited":false}`, false),
+			provider.DialogOutcome{Approved: true},
+		},
+		"plan rejected with feedback": {
+			planUseLine,
+			resolutionLine(feedbackDenial, true),
+			provider.DialogOutcome{Feedback: "Add tests first"},
+		},
+		"question answered": {
+			colorUseLine,
+			resolutionLine(`{"questions":[],"answers":{"Which color do you prefer?":"Red"},"annotations":{}}`, false),
+			provider.DialogOutcome{Results: []provider.QuestionResult{
+				{Question: "Which color do you prefer?", Chosen: []string{"Red"}},
+			}},
+		},
+	}
+	for name, c := range cases {
+		for order, lines := range map[string]string{
+			"echo after the user event":  line(c.use) + line(c.resolution) + line(echo),
+			"echo before the user event": line(c.use) + line(echo) + line(c.resolution),
+		} {
+			got, err := ParseTranscript(strings.NewReader(lines))
+			if err != nil {
+				t.Fatalf("%s, %s: ParseTranscript: %v", name, order, err)
+			}
+			if len(got.Messages) != 1 || got.Messages[0].Dialog == nil {
+				t.Fatalf("%s, %s: messages = %+v; want exactly the dialog (the echo emits nothing)", name, order, got.Messages)
+			}
+			out := got.Messages[0].Dialog.Outcome
+			if out == nil {
+				t.Fatalf("%s, %s: Outcome = nil; want %+v", name, order, c.want)
+			}
+			if !reflect.DeepEqual(*out, c.want) {
+				t.Errorf("%s, %s: outcome = %+v; want %+v", name, order, *out, c.want)
+			}
+		}
+	}
+
+	// The echo alone resolves nothing: with no user event the dialog is still
+	// pending, exactly as if the record were not there.
+	got, err := ParseTranscript(strings.NewReader(line(planUseLine) + line(echo)))
+	if err != nil {
+		t.Fatalf("echo only: ParseTranscript: %v", err)
+	}
+	if len(got.Messages) != 1 || got.Messages[0].Dialog == nil || got.Messages[0].Dialog.Outcome != nil {
+		t.Errorf("echo only: messages = %+v; want one PENDING dialog", got.Messages)
+	}
+}
+
 // Issue #56 decision 4: the plan markdown is NEVER truncated — the UI renders
 // plans in full, so a body past the old 2000-byte cap passes through whole
 // (pending and answered alike; the live spool path shares planDialog).

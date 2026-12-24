@@ -3,14 +3,16 @@ package claudecode
 // The slash-command catalog (issue #51 decision 5): the pinned builtin table
 // merged with scans of the worktree's project commands, the seeded skills,
 // and the user-level command dir. The builtin rows are a fragile Claude Code
-// coupling pinned in internal/compat §10 — extracted from the installed
-// 2.1.198 bundle's embedded JS (descriptions/argHints VERBATIM, primary names
-// only; aliases are documented in compat, never served) and curated row by
-// row: ChatSafe=false marks a command that would strand the TUI in a
-// picker/editor/UI lab cannot see (never-scrape means lab could neither
-// render nor answer it), or that fights lab's own management of the session
-// (auth, lifecycle, transcript identity). The API layer filters on ChatSafe;
-// this catalog stays complete and honest either way.
+// coupling pinned in internal/compat §10: descriptions and argHints VERBATIM,
+// primary names only (aliases are documented in compat, never served). They
+// were first extracted from the installed 2.1.198 bundle's embedded JS; since
+// the 2.1.357 pin they are re-read from the live "/" menu, because the binary
+// no longer embeds the bundle as source. Each row is curated: ChatSafe=false
+// marks a command that would strand the TUI in a picker/editor/UI lab cannot
+// see (never-scrape means lab could neither render nor answer it), or that
+// fights lab's own management of the session (auth, lifecycle, transcript
+// identity). The API layer filters on ChatSafe; this catalog stays complete
+// and honest either way.
 
 import (
 	"context"
@@ -33,24 +35,30 @@ const (
 // extraction 2026-07-08 (compat §10 documents the method, the per-row
 // chat-safe verdicts with reasons, the aliases, and the env-dependent
 // description cases where the pinned text is the bundle's default branch).
-// Order is the pin: the ten chat-safe rows first in operator-usefulness
-// order, then the curated-out rows alphabetically; Commands serves the table
-// in exactly this order (builtins never re-sort).
+// The 2.1.357 pin reworded twelve rows from the live "/" menu (2026-12-24);
+// each carries a note below. Order is the pin: the nine chat-safe rows first
+// in operator-usefulness order, then the curated-out rows alphabetically;
+// Commands serves the table in exactly this order (builtins never re-sort).
 var builtinCommands = []provider.CommandSpec{
 	// --- chat-safe: executes inline and returns to the prompt ---------------
-	{Name: "clear", Description: "Start a new session with empty context; previous session stays on disk (resumable with /resume)",
+	// clear, context, status, export: descriptions reworded 2.1.322 → 2.1.357
+	// (live "/" menu 2026-12-24; the old texts are listed in compat §10).
+	{Name: "clear", Description: "Start a new session with empty context; loops carry over, and the old one stays in /resume",
 		ArgHint: "[name]", Source: commandSourceBuiltin, Role: provider.CommandRoleClear, ChatSafe: true},
 	{Name: "compact", Description: "Free up context by summarizing the conversation so far",
 		ArgHint: "<optional custom summarization instructions>", Source: commandSourceBuiltin, ChatSafe: true},
-	{Name: "context", Description: "Visualize current context usage as a colored grid",
+	{Name: "context", Description: "Show what fills the context",
 		ArgHint: "[all]", Source: commandSourceBuiltin, ChatSafe: true},
 	{Name: "usage", Description: "Show session cost, plan usage, and activity stats",
 		Source: commandSourceBuiltin, ChatSafe: true},
-	{Name: "status", Description: "Show Claude Code status including version, model, account, API connectivity, and tool statuses",
+	{Name: "status", Description: "Show version, account, model, MCP servers, and setup warnings",
 		Source: commandSourceBuiltin, ChatSafe: true},
-	{Name: "export", Description: "Export the current conversation to a file or clipboard",
+	{Name: "export", Description: "Export this session to a file or clipboard",
 		ArgHint: "[filename]", Source: commandSourceBuiltin, ChatSafe: true},
-	{Name: "release-notes", Description: "View release notes",
+	// changelog: `release-notes` through 2.1.322. Upstream renamed it in
+	// 2.1.345 and kept the old name as an alias; the 2.1.357 menu lists only
+	// /changelog. Description unchanged.
+	{Name: "changelog", Description: "View release notes",
 		Source: commandSourceBuiltin, ChatSafe: true},
 	{Name: "init", Description: "Initialize a new CLAUDE.md file with codebase documentation",
 		Source: commandSourceBuiltin, ChatSafe: true},
@@ -64,7 +72,9 @@ var builtinCommands = []provider.CommandSpec{
 	{Name: "security-review", Description: "Complete a security review of the pending changes on the current branch",
 		Source: commandSourceBuiltin, ChatSafe: true},
 	// --- curated out (ChatSafe=false): reasons per row in compat §10 --------
-	{Name: "add-dir", Description: "Add a new working directory", ArgHint: "<path>", Source: commandSourceBuiltin},
+	// add-dir: description reworded 2.1.322 → 2.1.357 ("Add a new working
+	// directory" → the text below).
+	{Name: "add-dir", Description: "Add a working directory", ArgHint: "<path>", Source: commandSourceBuiltin},
 	{Name: "agents", Description: "(removed) Ask Claude to create/manage subagents, or edit .claude/agents/", Source: commandSourceBuiltin},
 	{Name: "config", Description: "Open settings", ArgHint: "[key=value]", Source: commandSourceBuiltin},
 	// doctor's operator-facing text moved to the bundle's `menuDescription`
@@ -80,22 +90,28 @@ var builtinCommands = []provider.CommandSpec{
 	{Name: "login", Description: "Sign in with your Anthropic account", Source: commandSourceBuiltin},
 	{Name: "logout", Description: "Sign out from your Anthropic account", Source: commandSourceBuiltin},
 	// mcp: argHint reworded 2.1.280 → 2.1.284 ("[reconnect <server>|enable|disable
-	// [<server>|all]]" → the text below; `/mcp reconnect all` landed in 2.1.284,
-	// reverse-grep of the old text: 0 on 2.1.284).
-	{Name: "mcp", Description: "Manage MCP servers", ArgHint: "[reconnect (<server>|all)|enable|disable [<server>|all]]", Source: commandSourceBuiltin},
+	// [<server>|all]]" → "[reconnect (<server>|all)|enable|disable
+	// [<server>|all]]"; `/mcp reconnect all` landed in 2.1.284), and again
+	// 2.1.322 → 2.1.357 to the text below.
+	{Name: "mcp", Description: "Manage MCP servers", ArgHint: "[reconnect|enable|disable (<server>|all)]", Source: commandSourceBuiltin},
 	// memory: description reworded 2.1.221 → 2.1.265 ("Open a memory file in
 	// your editor" → the text below; reverse-grep of the old text: 0 on 2.1.265).
 	{Name: "memory", Description: "Edit CLAUDE.md files and memory settings", Source: commandSourceBuiltin},
 	{Name: "model", Description: "Set the AI model for Claude Code", ArgHint: "<model>", Source: commandSourceBuiltin},
 	{Name: "permissions", Description: "Manage allow and deny tool permission rules", Source: commandSourceBuiltin},
 	// plan: argHint dropped its `share` verb 2.1.221 → 2.1.265
-	// ("[open|share|<description>]" → "[open|<description>]").
-	{Name: "plan", Description: "Enable plan mode or view the current session plan", ArgHint: "[open|<description>]", Source: commandSourceBuiltin},
+	// ("[open|share|<description>]" → "[open|<description>]"); description
+	// reworded 2.1.322 → 2.1.357 ("Enable plan mode or view the current
+	// session plan" → the text below).
+	{Name: "plan", Description: "Turn on plan mode or view the plan", ArgHint: "[open|<description>]", Source: commandSourceBuiltin},
 	{Name: "privacy-settings", Description: "View and update your privacy settings", Source: commandSourceBuiltin},
-	{Name: "resume", Description: "Resume a previous conversation", ArgHint: "[conversation id or search term]", Source: commandSourceBuiltin},
-	{Name: "rewind", Description: "Restore the code and/or conversation to a previous point", Source: commandSourceBuiltin},
-	{Name: "statusline", Description: "Set up Claude Code's status line UI", Source: commandSourceBuiltin},
-	{Name: "terminal-setup", Description: "Install Shift+Enter key binding for newlines", Source: commandSourceBuiltin},
+	// resume, rewind, statusline, terminal-setup: reworded 2.1.322 → 2.1.357
+	// (resume's argHint too: "[conversation id or search term]" → the text
+	// below; the old descriptions are listed in compat §10).
+	{Name: "resume", Description: "Resume a previous session", ArgHint: "[session ID or search term]", Source: commandSourceBuiltin},
+	{Name: "rewind", Description: "Restore earlier code, conversation, or both", Source: commandSourceBuiltin},
+	{Name: "statusline", Description: "Set up the status line", Source: commandSourceBuiltin},
+	{Name: "terminal-setup", Description: "Set up Shift+Enter for newlines", Source: commandSourceBuiltin},
 	// upgrade: description reworded 2.1.284 → 2.1.322 ("Upgrade to Max for
 	// higher rate limits and more Opus" → the text below; reverse-grep of the
 	// old text: 0 on 2.1.322).

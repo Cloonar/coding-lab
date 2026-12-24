@@ -69,6 +69,18 @@ const dialogMatcher = toolAskUserQuestion + "|" + toolExitPlanMode
 // §11.
 const envDialogTimeout = "CLAUDE_AFK_TIMEOUT_MS"
 
+// envCodeMode switches off upstream "Code Mode", which 2.1.357 turns on
+// unasked from the second session of a config dir. A Code Mode session routes
+// its tool calls through a REPL tool and writes isVirtual records and
+// repl-mode lines to the transcript — a session shape none of the couplings
+// in internal/compat were verified against. Setup writes "0" into every run's
+// --settings env block; live-verified against 2.1.357 (2026-12-24) and pinned
+// in internal/compat §9.
+const (
+	envCodeMode    = "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE"
+	codeModeOffVal = "0"
+)
+
 // maxDialogTimeout is the largest window Setup will ever emit: JS setTimeout
 // with a delay above 2^31−1 ms fires IMMEDIATELY, so a larger value would
 // re-enable instant auto-dismiss — the exact failure the knob exists to
@@ -86,16 +98,16 @@ func settingsFilePath(dir, runID string) string {
 }
 
 // hookSettings is the Claude Code settings.json subset lab injects per run
-// (compat §9). Only the hooks block — plus, when a per-run knob is set, the
-// env block (compat §11) — is present; --settings merges it additively over
-// the repo-shipped .claude settings, so nothing else is disturbed.
+// (compat §9): the hooks block and the env block. --settings merges it
+// additively over the repo-shipped .claude settings, so nothing else is
+// disturbed.
 type hookSettings struct {
 	Hooks hookGroups `json:"hooks"`
 	// Env is the settings.json env block: per-run env vars for the spawned
-	// CLI (issue #124: the dialog auto-dismiss window). Omitted when no knob
-	// is set, so an AFK run's settings file stays byte-identical to the
-	// hooks-only payload.
-	Env map[string]string `json:"env,omitempty"`
+	// CLI. Always present since the 2.1.357 pin, because every run carries
+	// the Code Mode switch (envCodeMode); the dialog auto-dismiss window
+	// (issue #124, compat §11) joins the same map when the knob is set.
+	Env map[string]string `json:"env"`
 }
 
 // hookGroups is the hooks block: the two dialog-capture events only. No
@@ -129,25 +141,28 @@ type hookCmd struct {
 //   - PostToolUse (same matcher): delete the dialog spool the instant the
 //     question resolves by any route (TUI, chat send-keys, or claude.ai).
 //
-// When opts.DialogTimeout > 0 the payload additionally carries an env block
-// setting CLAUDE_AFK_TIMEOUT_MS (compat §11) — the picker's auto-dismiss
-// window, clamped to maxDialogTimeout; zero emits no env block, leaving the
-// CLI's own 60s default untouched (AFK runs).
+// The env block always switches Code Mode off (envCodeMode). When
+// opts.DialogTimeout > 0 it additionally sets CLAUDE_AFK_TIMEOUT_MS (compat
+// §11) — the picker's auto-dismiss window, clamped to maxDialogTimeout; zero
+// leaves the CLI's own 60s default untouched (AFK runs).
 func (p *Provider) Setup(runID, dir string, opts provider.SetupOpts) (settings []byte, settingsPath string, args []string) {
 	spool := dialogSpoolPath(dir, runID)
-	s := hookSettings{Hooks: hookGroups{
-		PreToolUse: []hookMatcher{{
-			Matcher: dialogMatcher,
-			Hooks:   []hookCmd{{Type: "command", Command: atomicWriteCmd(spool)}},
-		}},
-		PostToolUse: []hookMatcher{{
-			Matcher: dialogMatcher,
-			Hooks:   []hookCmd{{Type: "command", Command: removeCmd(spool)}},
-		}},
-	}}
+	s := hookSettings{
+		Hooks: hookGroups{
+			PreToolUse: []hookMatcher{{
+				Matcher: dialogMatcher,
+				Hooks:   []hookCmd{{Type: "command", Command: atomicWriteCmd(spool)}},
+			}},
+			PostToolUse: []hookMatcher{{
+				Matcher: dialogMatcher,
+				Hooks:   []hookCmd{{Type: "command", Command: removeCmd(spool)}},
+			}},
+		},
+		Env: map[string]string{envCodeMode: codeModeOffVal},
+	}
 	if opts.DialogTimeout > 0 {
 		d := min(opts.DialogTimeout, maxDialogTimeout)
-		s.Env = map[string]string{envDialogTimeout: strconv.FormatInt(d.Milliseconds(), 10)}
+		s.Env[envDialogTimeout] = strconv.FormatInt(d.Milliseconds(), 10)
 	}
 	// Indented so an operator inspecting the runtime file can read it; the
 	// content is machine-generated and never re-parsed by lab.

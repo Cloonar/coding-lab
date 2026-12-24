@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -268,11 +267,11 @@ func TestAnswerDialog_multiSelectValidation(t *testing.T) {
 
 // --- "Chat about this" (issue #58) ------------------------------------------
 //
-// The action selects the picker's OWN trailing "Chat about this" row — a
-// downward walk onto it, Enter — and nothing else: no Escape, no text, no
-// extra wait. On a multi-question form the operator's earlier answers are
-// played first, exactly as given, so the row is chosen on the question the
-// operator chose it on (compat §7 "Chat about this").
+// The action is ONE Escape, which declines the whole dialog (compat §7 "Chat
+// about this", live 2026-12-24 on 2.1.357): the picker's own trailing row the
+// recipe used to walk onto was removed upstream in 2.1.339. No walk, no text,
+// no review step — and on a multi-question form the operator's earlier
+// answers are validated but never played.
 
 var chatOther = provider.DialogOption{Label: "Other", IsOther: true}
 
@@ -297,43 +296,32 @@ func keys(names ...string) []KeyOp {
 	return out
 }
 
-// Flat dialogs: the walk passes every modeled row (and, on a multi-select
-// picker, the Submit row), then Enter. That is the entire recipe — it ends on
-// the selecting Enter, with no paste and no review step.
+// Flat dialogs: one Escape, whatever the picker's geometry — a single-select
+// and a multi-select question get the identical recipe.
 func TestDialogKeystrokes_chatAboutThis_flat(t *testing.T) {
 	cases := map[string]struct {
-		d    provider.Dialog
-		a    provider.DialogAnswer
-		want []KeyOp
+		d provider.Dialog
+		a provider.DialogAnswer
 	}{
-		"single-select":                {chatSingle(), provider.DialogAnswer{Chat: true}, keys("Down", "Down", "Down", "Enter")},
-		"multi-select":                 {chatMulti(), provider.DialogAnswer{Chat: true}, keys("Down", "Down", "Down", "Down", "Enter")},
-		"single-select via answers[0]": {chatSingle(), provider.DialogAnswer{Answers: []provider.QuestionAnswer{{Chat: true}}}, keys("Down", "Down", "Down", "Enter")},
+		"single-select":                {chatSingle(), provider.DialogAnswer{Chat: true}},
+		"multi-select":                 {chatMulti(), provider.DialogAnswer{Chat: true}},
+		"single-select via answers[0]": {chatSingle(), provider.DialogAnswer{Answers: []provider.QuestionAnswer{{Chat: true}}}},
 	}
 	for name, c := range cases {
 		got, err := DialogKeystrokes(c.d, c.a)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if !reflect.DeepEqual(got, c.want) {
-			t.Errorf("%s: ops = %+v; want %+v", name, got, c.want)
-		}
-		for _, op := range got {
-			if op.Text != "" {
-				t.Errorf("%s: the recipe pastes %q; want no text at all", name, op.Text)
-			}
-			if slices.Contains(op.Named, "Escape") {
-				t.Errorf("%s: the recipe sends Escape; want the picker's own row selected", name)
-			}
+		if want := keys("Escape"); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: ops = %+v; want %+v", name, got, want)
 		}
 	}
 }
 
-// A multi-question form is entered EXACTLY as the operator did it: the
-// answers to the questions before the chat, each with its ordinary recipe
-// (committing auto-advances), then the walk onto "Chat about this" on the
-// question they chose it on — by that question's own geometry — and nothing
-// after: no later question, no review screen.
+// A multi-question form gets the same one Escape wherever the chat sits. The
+// answers before it are NOT played — no Down, no Enter, no paste reaches the
+// picker — because the Escape declines the whole form and would discard them
+// anyway.
 func TestDialogKeystrokes_chatAboutThis_multiQuestion(t *testing.T) {
 	// Color (single-select: Red, Blue, Other) then Fruits (multi-select:
 	// Apple, Banana, Cherry, Other).
@@ -345,46 +333,26 @@ func TestDialogKeystrokes_chatAboutThis_multiQuestion(t *testing.T) {
 			{Header: "Crust", Text: "Which crust?", Options: []provider.DialogOption{{Label: "Thin"}, chatOther}},
 		}}
 	cases := map[string]struct {
-		d    provider.Dialog
-		a    provider.DialogAnswer
-		want []KeyOp
+		d provider.Dialog
+		a provider.DialogAnswer
 	}{
-		// Chat on the first question: no earlier answers, Color's row 3.
 		"chat on the first question": {form,
-			provider.DialogAnswer{Answers: []provider.QuestionAnswer{{Chat: true}}},
-			keys("Down", "Down", "Down", "Enter")},
-		// The maintainer's example: second option on the first question
-		// ([Down][Enter] → auto-advance), chat about the second — Fruits is
-		// multi-select with four modeled rows, so the row sits past Submit: 5.
+			provider.DialogAnswer{Answers: []provider.QuestionAnswer{{Chat: true}}}},
 		"second option, then chat about the second question": {form,
-			provider.DialogAnswer{Answers: []provider.QuestionAnswer{{Index: 1}, {Chat: true}}},
-			keys("Down", "Enter" /* Blue */, "Down", "Down", "Down", "Down", "Down", "Enter" /* Chat about this */)},
-		// A multi-select answer first (Space on Olives, 3 Downs onto Submit,
-		// Enter), a single-select pick ([Down][Down][Enter] → L), then chat on
-		// the third question: Thin, Other | Chat about this → row 2.
+			provider.DialogAnswer{Answers: []provider.QuestionAnswer{{Index: 1}, {Chat: true}}}},
 		"two answers, then chat about the third question": {three,
-			provider.DialogAnswer{Answers: []provider.QuestionAnswer{{Selected: []int{0}}, {Index: 2}, {Chat: true}}},
-			keys("Space", "Down", "Down", "Down", "Enter", "Down", "Down", "Enter", "Down", "Down", "Enter")},
+			provider.DialogAnswer{Answers: []provider.QuestionAnswer{{Selected: []int{0}}, {Index: 2}, {Chat: true}}}},
+		"a free-text answer, then chat about the second question": {form,
+			provider.DialogAnswer{Answers: []provider.QuestionAnswer{{Index: 2, OtherText: "Teal"}, {Chat: true}}}},
 	}
 	for name, c := range cases {
 		got, err := DialogKeystrokes(c.d, c.a)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if !reflect.DeepEqual(got, c.want) {
-			t.Errorf("%s: ops = %+v; want %+v", name, got, c.want)
+		if want := keys("Escape"); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: ops = %+v; want %+v (the earlier answers are validated, never played)", name, got, want)
 		}
-	}
-
-	// A free-text answer before the chat is entered too (type-first row).
-	got, err := DialogKeystrokes(form, provider.DialogAnswer{Answers: []provider.QuestionAnswer{{Index: 2, OtherText: "Teal"}, {Chat: true}}})
-	if err != nil {
-		t.Fatalf("free text then chat: %v", err)
-	}
-	want := append(keys("Down", "Down"), KeyOp{Text: "Teal"})
-	want = append(want, keys("Enter", "Down", "Down", "Down", "Down", "Down", "Enter")...)
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("free text then chat: ops = %+v; want %+v", got, want)
 	}
 }
 
@@ -427,20 +395,17 @@ func TestDialogKeystrokes_chatAboutThis_rejects(t *testing.T) {
 	}
 }
 
-// AnswerDialog plays the chat recipe through the runner like any answer —
-// keys only, never a paste — and records a chat intent naming the questions
-// that must stay unanswered.
-func TestAnswerDialog_chatAboutThis_playsTheOperatorsPath(t *testing.T) {
+// AnswerDialog plays the chat recipe through the runner like any answer — one
+// Escape, even behind earlier answers of a form — and records a chat intent
+// naming the questions that must stay unanswered.
+func TestAnswerDialog_chatAboutThis_sendsOneEscape(t *testing.T) {
 	p, f := armedRunner(t)
 	form := twoQuestionDialog("toolu_form")
 	answer := provider.DialogAnswer{Answers: []provider.QuestionAnswer{{Index: 1}, {Chat: true}}}
 	if err := p.AnswerDialog(context.Background(), chatSession, form, answer); err != nil {
 		t.Fatalf("AnswerDialog: %v", err)
 	}
-	var want []tmuxx.KeyEvent
-	for _, k := range []string{"Down", "Enter", "Down", "Down", "Down", "Down", "Down", "Enter"} {
-		want = append(want, tmuxx.KeyEvent{Kind: "keys", Keys: k})
-	}
+	want := []tmuxx.KeyEvent{{Kind: "keys", Keys: "Escape"}}
 	if got := f.KeyLog(chatSession); !reflect.DeepEqual(got, want) {
 		t.Errorf("key log = %+v; want %+v", got, want)
 	}
@@ -454,17 +419,18 @@ func TestAnswerDialog_chatAboutThis_playsTheOperatorsPath(t *testing.T) {
 	if err := p.AnswerDialog(context.Background(), chatSession, chatSingle(), provider.DialogAnswer{Chat: true}); err != nil {
 		t.Fatalf("AnswerDialog(flat): %v", err)
 	}
-	if got := len(f.KeyLog(chatSession)); got != 4 {
-		t.Errorf("flat chat played %d key events; want 4 (three Downs and the Enter)", got)
+	if got := f.KeyLog(chatSession); !reflect.DeepEqual(got, want) {
+		t.Errorf("flat key log = %+v; want %+v", got, want)
 	}
 	if in := p.intents.byID["toolu_single"]; !in.chat || !reflect.DeepEqual(in.unanswered, []string{"Favorite pet?"}) {
 		t.Errorf("flat intent = %+v; want a chat intent for the question itself", in)
 	}
 }
 
-// A refused chat answer plays nothing at all — not one key of the walk
-// (which on its own would leave the picker's cursor off the top row) — and
-// records no intent.
+// A refused chat answer plays nothing at all — in particular not the Escape,
+// which would decline a dialog the operator never asked to decline — and
+// records no intent. That covers a bad EARLIER answer of a form too: it is
+// never played, but it is still validated.
 func TestAnswerDialog_chatAboutThis_rejectedPlaysNothing(t *testing.T) {
 	p, f := armedRunner(t)
 	form := twoQuestionDialog("toolu_form")
@@ -476,6 +442,8 @@ func TestAnswerDialog_chatAboutThis_rejectedPlaysNothing(t *testing.T) {
 		{chatSingle(), provider.DialogAnswer{Chat: true, Selected: []int{1}}},
 		{form, provider.DialogAnswer{Chat: true}},
 		{form, provider.DialogAnswer{Answers: []provider.QuestionAnswer{{Chat: true}, {Selected: []int{0}}}}},
+		{form, provider.DialogAnswer{Answers: []provider.QuestionAnswer{{Index: 9}, {Chat: true}}}},
+		{form, provider.DialogAnswer{Answers: []provider.QuestionAnswer{{Index: 2}, {Chat: true}}}}, // Other row, no text
 		{planTestDialog("toolu_plan"), provider.DialogAnswer{Chat: true}},
 	} {
 		if err := p.AnswerDialog(context.Background(), chatSession, c.d, c.a); err == nil {
@@ -490,19 +458,18 @@ func TestAnswerDialog_chatAboutThis_rejectedPlaysNothing(t *testing.T) {
 	}
 }
 
-// The chat recipe is paced like every recipe: keyDelay sits before each key
-// after the first, so a request cancelled there stops after ONE key — the
-// picker never sees a burst.
-func TestAnswerDialog_chatAboutThis_isPaced(t *testing.T) {
+// The chat recipe waits out the pre-first-key settle like every recipe: a
+// request cancelled there sends nothing, so the Escape never lands on a
+// picker that is still mounting.
+func TestAnswerDialog_chatAboutThis_settles(t *testing.T) {
 	p, f := armedRunner(t)
-	p.keyDelay = time.Hour
+	p.settleDelay = time.Hour
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if err := p.AnswerDialog(ctx, chatSession, chatMulti(), provider.DialogAnswer{Chat: true}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("AnswerDialog with a cancelled context = %v; want context.Canceled", err)
 	}
-	want := []tmuxx.KeyEvent{{Kind: "keys", Keys: "Down"}}
-	if got := f.KeyLog(chatSession); !reflect.DeepEqual(got, want) {
-		t.Errorf("key log = %+v; want exactly one Down (stopped at the first keyDelay)", got)
+	if got := f.KeyLog(chatSession); len(got) != 0 {
+		t.Errorf("key log = %+v; want nothing (cancelled during the settle)", got)
 	}
 }
